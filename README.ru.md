@@ -247,10 +247,10 @@ VGTGeDefense Windows Service (LocalSystem)     sovereign control plane
 
 ## Сборка из исходного кода
 
-Требования: Windows 11 x64, Windows PowerShell 5.1 x64, Go **1.26.11** (см. `TOOLCHAINS.lock`) и компилятор C, подходящий для детектора гонок Go.
+Требования: Windows 11 x64, Windows PowerShell 5.1 x64, Go **1.27.5** (см. `TOOLCHAINS.lock`) и компилятор C, подходящий для детектора гонок Go.
 
 ```powershell
-$env:GOTOOLCHAIN = 'go1.26.11'
+$env:GOTOOLCHAIN = 'go1.27.5'
 # 1) deterministic source archive + SOURCE-MANIFEST
 & .\build\Build-SourceRelease.ps1
 # 2) full release gate + signed payload/installer + SBOM/provenance/sidecar/SHA256SUMS

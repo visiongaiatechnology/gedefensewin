@@ -249,10 +249,10 @@ The optional local CSV (`data/geoip.csv`, delivered in the installer payload, no
 
 ## Build from source
 
-Requirements: Windows 11 x64, Windows PowerShell 5.1 x64, Go **1.26.11** (see `TOOLCHAINS.lock`) and a C compiler suitable for the Go race detector.
+Requirements: Windows 11 x64, Windows PowerShell 5.1 x64, Go **1.27.5** (see `TOOLCHAINS.lock`) and a C compiler suitable for the Go race detector.
 
 ```powershell
-$env:GOTOOLCHAIN = 'go1.26.11'
+$env:GOTOOLCHAIN = 'go1.27.5'
 # 1) deterministic source archive + SOURCE-MANIFEST
 & .\build\Build-SourceRelease.ps1
 # 2) full release gate + signed payload/installer + SBOM/provenance/sidecar/SHA256SUMS

@@ -247,10 +247,10 @@ GeDefense Windows 源代码和文档依据 **GNU Affero General Public License v
 
 ## 从源代码构建
 
-要求：Windows 11 x64、Windows PowerShell 5.1 x64、Go **1.26.11**（参见 `TOOLCHAINS.lock`）以及适用于 Go race 检测器的 C 编译器。
+要求：Windows 11 x64、Windows PowerShell 5.1 x64、Go **1.27.5**（参见 `TOOLCHAINS.lock`）以及适用于 Go race 检测器的 C 编译器。
 
 ```powershell
-$env:GOTOOLCHAIN = 'go1.26.11'
+$env:GOTOOLCHAIN = 'go1.27.5'
 # 1) deterministic source archive + SOURCE-MANIFEST
 & .\build\Build-SourceRelease.ps1
 # 2) full release gate + signed payload/installer + SBOM/provenance/sidecar/SHA256SUMS
