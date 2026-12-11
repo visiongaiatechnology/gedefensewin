@@ -1,13 +1,17 @@
 // STATUS: PLATIN VGT SUPREME
 'use strict';
 
-import {getV6Status, setStyxWhitelist, setV6Mode} from './api.js';
+import {getGiefCapability, getV6Isolation, getV6Posture, getV6Status, getXdrSbc, getXdrSecCrit, setStyxWhitelist, setV6Mode} from './api.js';
 import {byId, clear, formatBytes, metric, node, pill, requestReason, setBusy, setText, severity, toast} from './dom.js';
 
 let initialized = false;
 let currentV6 = null;
+let currentV6Parity = {};
 let v6ModeBusy = false;
 const expandedStyxIDs = new Set();
+const V6_PAGE_SIZE = 10;
+let spywarePage = 1;
+let styxPage = 1;
 
 function textOrDash(value) {
   if (value === undefined || value === null || value === '') return '---';
@@ -28,9 +32,26 @@ function toneForSensor(active, degraded) {
 
 export async function loadV6({silent = false} = {}) {
   try {
-    const data = await getV6Status(50);
-    currentV6 = data;
-    renderV6(data);
+    const [data, giefRes, postureRes, sbcRes, secCritRes, isoRes] = await Promise.allSettled([
+      getV6Status(100),
+      getGiefCapability(),
+      getV6Posture(),
+      getXdrSbc(),
+      getXdrSecCrit(),
+      getV6Isolation(),
+    ]);
+    if (data.status !== 'fulfilled') {
+      throw data.reason;
+    }
+    currentV6 = data.value;
+    currentV6Parity = {
+      gief: giefRes.status === 'fulfilled' ? giefRes.value : null,
+      posture: postureRes.status === 'fulfilled' ? postureRes.value : null,
+      sbc: sbcRes.status === 'fulfilled' ? sbcRes.value : null,
+      secCrit: secCritRes.status === 'fulfilled' ? secCritRes.value : null,
+      isolation: isoRes.status === 'fulfilled' ? isoRes.value : null,
+    };
+    renderV6(currentV6, currentV6Parity);
   } catch (error) {
     if (silent) return;
     toast(`V6 Sovereign Status fehlgeschlagen: ${error?.message || error}`, 'bad');
@@ -69,6 +90,7 @@ async function applyV6ModeChange({spywareMode = '', styxMode = '', button = null
     renderV6(updated);
     const activeLabel = [];
     if (updated?.spyware?.activeEnforced) activeLabel.push('Anti-Spyware AKTIV');
+    else if (updated?.spyware?.enabled && updated?.spyware?.mode === 'active') activeLabel.push('Anti-Spyware OBSERVE (OHNE ENFORCER)');
     else if (updated?.spyware?.enabled) activeLabel.push('Anti-Spyware OBSERVE');
     if (updated?.styx?.enforcing) {
       activeLabel.push(updated?.styx?.wfpActive ? `StyX WFP AKTIV (${updated.styx.wfpFilterCount || 0} Filter)` : 'StyX ENFORCE');
@@ -149,11 +171,16 @@ async function applyStyxWhitelist({action = 'add', entry = '', onSuccess = null}
   }
 }
 
-function renderV6(data) {
+function renderV6(data, parity = currentV6Parity) {
   const spy = data?.spyware || {};
   const wit = data?.witness || {};
   const styx = data?.styx || {};
   const styxCol = data?.styxCollector || {};
+  const extPosture = parity?.posture?.posture || {};
+  const giefCap = parity?.gief || {};
+  const sbcRep = parity?.sbc || {};
+  const secCritRep = parity?.secCrit || {};
+  const isoRep = parity?.isolation || {};
   const spyFindings = Array.isArray(data?.spywareFindings) ? data.spywareFindings : [];
   const styxIncidents = Array.isArray(data?.styxIncidents) ? data.styxIncidents : [];
   const lockState = textOrDash(data?.lockState || 'UNAVAILABLE');
@@ -165,8 +192,10 @@ function renderV6(data) {
     spy.lsassWatch ? 'LSASS' : null,
   ].filter(Boolean);
 
-  const spyActive = Boolean(spy.enabled && (spy.activeEnforced || spy.mode === 'active'));
-  const spyModeLabel = !spy.enabled ? 'DISABLED' : (spy.degraded ? 'DEGRADED' : (spyActive ? 'AKTIV' : 'OBSERVE_ONLY'));
+  const spyActive = Boolean(spy.enabled && spy.activeEnforced);
+  const spyModeLabel = !spy.enabled
+    ? 'DISABLED'
+    : (spy.degraded ? 'DEGRADED' : (spyActive ? 'AKTIV' : (spy.mode === 'active' ? 'OBSERVE (KEIN ENFORCER)' : 'OBSERVE_ONLY')));
   const styxEnforcing = Boolean(styx.enforcing || styx.mode === 'enforce');
   const styxModeLabel = styxEnforcing
     ? (styx.wfpActive ? 'AKTIV (WFP)' : 'ENFORCE')
@@ -211,6 +240,20 @@ function renderV6(data) {
         lockState,
         lockState === 'UNAVAILABLE' ? 'Session-0 ohne Desktop-Zugriff' : 'Direkte Desktop-Prüfung',
         lockState === 'LOCKED' ? 'ok' : 'info',
+      ),
+      metric(
+        'Extended Posture (7P)',
+        extPosture.maxScore ? `${extPosture.score ?? 0}/${extPosture.maxScore}` : 'UNBEK.',
+        extPosture.maxScore
+          ? `HVCI: ${extPosture.hvciEnabled ? 'AN' : 'AUS'} · CredGuard: ${extPosture.credentialGuardEnabled ? 'AN' : 'AUS'}`
+          : 'Erweiterte Posture wird ermittelt',
+        extPosture.score >= 5 ? 'ok' : 'warn',
+      ),
+      metric(
+        'SBC Corroboration',
+        `${sbcRep.corroborated_entities ?? 0} korrob.`,
+        `Entitäten: ${sbcRep.tracked_entities ?? 0} · Tracker: ${secCritRep.total_critical ?? 0} crit`,
+        (sbcRep.corroborated_entities ?? 0) > 0 ? 'warn' : 'ok',
       ),
     );
   }
@@ -258,17 +301,23 @@ function renderV6(data) {
 
   const sensorsGrid = clear('v6SensorMatrix');
   if (sensorsGrid) {
+    const etwActive = giefCap?.visibility === 'OBSERVED';
+    const lockActive = Boolean(isoRep?.lockdown?.latched);
     const items = [
-      ['BYOVD-Treiber', spy.byovdWatched],
-      ['Kamera / Mikrofon / Ort', spy.capabilityWatch],
-      ['Persistenz-Pfade', spy.persistenceWatch],
-      ['LSASS-Speicherzugriff', spy.lsassWatch],
-      ['StyX TCP-Telemetrie', Boolean(styxCol.tcpTableAvailable || styx.mode === 'observe' || styx.mode === 'enforce')],
-      ['StyX Bytes / Estats', Boolean(styxCol.dataObservationAvailable)],
+      ['BYOVD-Treiber', spy.byovdWatched, spy.byovdWatched ? 'AKTIV' : 'INAKTIV', spy.byovdWatched ? 'ok' : 'info'],
+      ['Kamera / Mikrofon / Ort', spy.capabilityWatch, spy.capabilityWatch ? 'AKTIV' : 'INAKTIV', spy.capabilityWatch ? 'ok' : 'info'],
+      ['Persistenz-Pfade', spy.persistenceWatch, spy.persistenceWatch ? 'AKTIV' : 'INAKTIV', spy.persistenceWatch ? 'ok' : 'info'],
+      ['LSASS-Speicherzugriff', spy.lsassWatch, spy.lsassWatch ? 'AKTIV' : 'INAKTIV', spy.lsassWatch ? 'ok' : 'info'],
+      ['Active Enforcement Bereit', Boolean(spy.activeEnforceReady), spy.activeEnforceReady ? 'BEREIT' : 'INAKTIV', spy.activeEnforceReady ? 'ok' : 'info'],
+      ['ETW Real-Time Consumer', etwActive, etwActive ? 'AKTIV' : 'INAKTIV', etwActive ? 'ok' : 'warn'],
+      ['Parser-Cells Isolierung', Boolean(isoRep?.parserCells?.enabled && isoRep?.parserCells?.tickerRunning), (isoRep?.parserCells?.enabled && isoRep?.parserCells?.tickerRunning) ? 'AKTIV' : 'INAKTIV', (isoRep?.parserCells?.enabled && isoRep?.parserCells?.tickerRunning) ? 'ok' : 'info'],
+      ['Notfall-Lockdown', lockActive, lockActive ? 'AUSGELÖST' : 'STAND-BY', lockActive ? 'warn' : 'ok'],
+      ['StyX TCP-Telemetrie', Boolean(styxCol.tcpTableAvailable || styx.mode === 'observe' || styx.mode === 'enforce'), (styxCol.tcpTableAvailable || styx.mode === 'observe' || styx.mode === 'enforce') ? 'AKTIV' : 'INAKTIV', (styxCol.tcpTableAvailable || styx.mode === 'observe' || styx.mode === 'enforce') ? 'ok' : 'info'],
+      ['StyX Bytes / Estats', Boolean(styxCol.dataObservationAvailable), styxCol.dataObservationAvailable ? 'AKTIV' : 'INAKTIV', styxCol.dataObservationAvailable ? 'ok' : 'info'],
     ];
-    for (const [label, active] of items) {
+    for (const [label, _active, statusText, tone] of items) {
       const card = node('div', 'metric-card');
-      card.append(node('span', '', label), pill(active ? 'AKTIV' : 'INAKTIV', active ? 'ok' : 'info'));
+      card.append(node('span', '', label), pill(statusText, tone));
       sensorsGrid.append(card);
     }
   }
@@ -278,6 +327,8 @@ function renderV6(data) {
   if (wit.lastError) notes.push(`Witness: ${wit.lastError}`);
   else if (wit.settingsReason) notes.push(`Witness-Config: ${wit.settingsReason}`);
   if (styxCol.lastError) notes.push(`StyX: ${styxCol.lastError}`);
+  if (isoRep?.error) notes.push(`Isolation: ${isoRep.error}`);
+  if (secCritRep && secCritRep.quota_healthy === false) notes.push(`Vault-Quota: ${secCritRep.degraded_reason || 'Degraded'}`);
   if (styx.wfpLastError) notes.push(`StyX-WFP: ${styx.wfpLastError}`);
   else if (styx.wfpActive) notes.push(`GeDefense-V6-Sovereign-WFP aktiv (${styx.wfpFilterCount || 0} Kernel-Filter)`);
   setText('v6DiagnosticNote', notes.length > 0 ? notes.join(' · ') : 'Alle aktiven V6-Sensoren arbeiten ohne Störung.');
@@ -290,11 +341,75 @@ function renderV6(data) {
   );
 }
 
+function sortNewestFirst(items) {
+  return items
+    .slice()
+    .sort((a, b) => Date.parse(b?.observedUtc || b?.timestampUtc || '') - Date.parse(a?.observedUtc || a?.timestampUtc || ''));
+}
+
+function renderV6Pagination({navId, infoId, actionsId, totalItems, currentPage, onPageChange}) {
+  const nav = byId(navId);
+  const actions = clear(actionsId);
+  if (!nav || !actions) return 1;
+  const totalPages = Math.max(1, Math.ceil(totalItems / V6_PAGE_SIZE));
+  const page = Math.min(Math.max(1, currentPage), totalPages);
+  if (totalItems <= 0) {
+    nav.hidden = true;
+    return 1;
+  }
+  nav.hidden = false;
+  const start = (page - 1) * V6_PAGE_SIZE + 1;
+  const end = Math.min(totalItems, page * V6_PAGE_SIZE);
+  setText(infoId, `${start}–${end} von ${totalItems} · Seite ${page} von ${totalPages}`);
+
+  if (totalPages <= 1) return page;
+
+  const makePageBtn = (label, targetPage, {disabled = false, active = false} = {}) => {
+    const btn = node('button', `button ${active ? 'primary' : 'ghost'} small`, label);
+    btn.type = 'button';
+    btn.disabled = disabled;
+    if (active) btn.setAttribute('aria-current', 'page');
+    btn.addEventListener('click', () => onPageChange(targetPage));
+    return btn;
+  };
+
+  actions.append(makePageBtn('« Zurück', page - 1, {disabled: page <= 1}));
+  const windowPages = [];
+  for (let p = 1; p <= totalPages; p++) {
+    if (p === 1 || p === totalPages || Math.abs(p - page) <= 1) {
+      windowPages.push(p);
+    } else if (windowPages[windowPages.length - 1] !== '...') {
+      windowPages.push('...');
+    }
+  }
+  for (const item of windowPages) {
+    if (item === '...') {
+      actions.append(node('span', 'pagination-info', '…'));
+    } else {
+      actions.append(makePageBtn(String(item), item, {active: item === page}));
+    }
+  }
+  actions.append(makePageBtn('Weiter »', page + 1, {disabled: page >= totalPages}));
+  return page;
+}
+
 function renderSpywareFindings(findings) {
-  setText('v6SpywareCount', String(findings.length));
+  const sorted = sortNewestFirst(findings);
+  setText('v6SpywareCount', String(sorted.length));
   const tbody = clear('v6SpywareRows');
   if (!tbody) return;
-  if (findings.length === 0) {
+  spywarePage = renderV6Pagination({
+    navId: 'v6SpywarePagination',
+    infoId: 'v6SpywarePageInfo',
+    actionsId: 'v6SpywarePages',
+    totalItems: sorted.length,
+    currentPage: spywarePage,
+    onPageChange: nextPage => {
+      spywarePage = nextPage;
+      renderSpywareFindings(Array.isArray(currentV6?.spywareFindings) ? currentV6.spywareFindings : sorted);
+    },
+  });
+  if (sorted.length === 0) {
     const tr = node('tr');
     const td = node('td', 'muted', 'Keine Anti-Spyware-Auffälligkeiten im aktuellen Zeitraum.');
     td.colSpan = 6;
@@ -302,14 +417,21 @@ function renderSpywareFindings(findings) {
     tbody.append(tr);
     return;
   }
-  for (const f of findings) {
+  const pageItems = sorted.slice((spywarePage - 1) * V6_PAGE_SIZE, spywarePage * V6_PAGE_SIZE);
+  for (const f of pageItems) {
     const tr = node('tr');
     const tdSev = node('td');
     tdSev.append(severity(f.severity || 'INFO'));
+    const tdFinding = node('td');
+    tdFinding.append(
+      node('strong', '', textOrDash(f.title)),
+      ' — ',
+      node('span', '', textOrDash(f.detail)),
+    );
     tr.append(
       tdSev,
       node('td', 'mono', textOrDash(f.source)),
-      node('td', '', `${textOrDash(f.title)} — ${textOrDash(f.detail)}`),
+      tdFinding,
       node('td', 'mono', textOrDash(f.asset)),
       node('td', 'mono', textOrDash(f.response || 'OBSERVE_ONLY')),
       node('td', 'mono', textOrDash(f.observedUtc)),
@@ -319,10 +441,22 @@ function renderSpywareFindings(findings) {
 }
 
 function renderStyxIncidents(incidents) {
-  setText('v6StyxCount', String(incidents.length));
+  const sorted = sortNewestFirst(incidents);
+  setText('v6StyxCount', String(sorted.length));
   const tbody = clear('v6StyxRows');
   if (!tbody) return;
-  if (incidents.length === 0) {
+  styxPage = renderV6Pagination({
+    navId: 'v6StyxPagination',
+    infoId: 'v6StyxPageInfo',
+    actionsId: 'v6StyxPages',
+    totalItems: sorted.length,
+    currentPage: styxPage,
+    onPageChange: nextPage => {
+      styxPage = nextPage;
+      renderStyxIncidents(Array.isArray(currentV6?.styxIncidents) ? currentV6.styxIncidents : sorted);
+    },
+  });
+  if (sorted.length === 0) {
     const tr = node('tr');
     const td = node('td', 'muted', 'Keine StyX-Egress- oder Beaconing-Vorfälle erkannt.');
     td.colSpan = 7;
@@ -330,7 +464,8 @@ function renderStyxIncidents(incidents) {
     tbody.append(tr);
     return;
   }
-  for (const inc of incidents) {
+  const pageItems = sorted.slice((styxPage - 1) * V6_PAGE_SIZE, styxPage * V6_PAGE_SIZE);
+  for (const inc of pageItems) {
     const id = String(inc.id || `${inc.pid}:${inc.remote}:${inc.observedUtc || inc.timestampUtc}`);
     const isExpanded = expandedStyxIDs.has(id);
     const tr = node('tr');
@@ -392,7 +527,7 @@ function renderStyxIncidents(incidents) {
     boxActivity.append(
       node('small', '', 'Was wurde getan (Aktivität & Entscheidung)'),
       node('strong', '', `${(inc.signals || []).join(' + ') || inc.eventType || '—'} · Score ${inc.score ?? 0}`),
-      node('code', '', `TX ${formatBytes(inc.txBytes || 0)} · RX ${formatBytes(inc.rxBytes || 0)} · ${inc.intervalSamples || 0} Intervalle`),
+      node('code', '', `TX ${formatBytes(inc.txBytes || 0)} · RX ${formatBytes(inc.rxBytes || 0)} · ${inc.intervalSamples || 0} Intervalle${inc.pcrExfil ? ` · PCR +${Number(inc.pcr || 0).toFixed(2)}` : ''}`),
       node('span', 'muted', inc.outcome || '—'),
     );
 

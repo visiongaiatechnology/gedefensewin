@@ -23,6 +23,14 @@ $brandingRoot = Join-Path $env:ProgramData 'VGT\Branding'
 $installerLogRoot = Join-Path $env:ProgramData 'VGT\InstallerLogs'
 $startMenuRoot = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\VGT'
 $stateKey = 'HKLM:\SOFTWARE\VGT\GeDefense'
+# Product-owned AMSI provider identity (COM CLSID). Must match
+# src/GeDefense/amsi-provider/src/ffi.rs (PROVIDER_CLSID) and
+# installer/Uninstall-GeDefense.ps1. The provider is registered only when the
+# signed VgtAmsiProvider.dll is present in the verified payload.
+$amsiProviderClsid = '{B2D685BE-C455-4C5E-A5E7-7CCE48C759C9}'
+$amsiProviderDllName = 'VgtAmsiProvider.dll'
+$amsiProviderKeyRoot = 'HKLM:\SOFTWARE\Microsoft\AMSI\Providers'
+$amsiClassesKeyRoot = 'HKLM:\SOFTWARE\Classes\CLSID'
 $operatorGroup = 'VGT GeDefense Operators'
 $operatorGroupDescription = 'VGT GeDefense security center operators.'
 $installLog = Join-Path $installerLogRoot 'install.log'
@@ -309,6 +317,54 @@ function Copy-VgtInstallerSupportFiles {
     Write-VgtInstallPhase -Phase 'UninstallerTrust' -State 'OK' -Detail ([string]$Certificate.Thumbprint)
 }
 
+# Register-VgtAmsiProvider activates the signed in-process AMSI provider when
+# the verified payload actually contains it. The DLL was re-hashed and
+# re-verified by Assert-VgtInstalledPayload before this point; the function adds
+# an independent signature check at the final path and fails closed on a
+# mismatch. A payload without the provider DLL is an explicitly logged SKIP -
+# the installer never registers an unverified path and never claims AMSI
+# coverage it did not install.
+function Register-VgtAmsiProvider {
+    param(
+        [Parameter(Mandatory)][string]$InstallRoot,
+        [Parameter(Mandatory)][object]$Certificate
+    )
+    $dllPath = Join-Path (Join-Path $InstallRoot 'bin') $amsiProviderDllName
+    if (-not (Test-Path -LiteralPath $dllPath -PathType Leaf)) {
+        Write-VgtInstallPhase -Phase 'AmsiProvider' -State 'SKIPPED' -Detail 'payload has no signed AMSI provider DLL; provider not registered'
+        return
+    }
+    Assert-VgtNoReparseTraversal -Path $dllPath -AllowedRoot ([IO.Path]::GetFullPath($env:ProgramFiles))
+    $signature = Get-AuthenticodeSignature -LiteralPath $dllPath
+    if ($signature.Status -ne 'Valid' -or -not $signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -ne $Certificate.Thumbprint) {
+        throw [Security.SecurityException]::new('AMSI provider DLL signature validation failed.')
+    }
+    $providerKey = Join-Path $amsiProviderKeyRoot $amsiProviderClsid
+    $clsidKey = Join-Path $amsiClassesKeyRoot $amsiProviderClsid
+    $inprocServerKey = Join-Path $clsidKey 'InprocServer32'
+    try {
+        New-Item -Path $providerKey -Force -ErrorAction Stop | Out-Null
+        New-Item -Path $inprocServerKey -Force -ErrorAction Stop | Out-Null
+        Set-Item -LiteralPath $inprocServerKey -Value $dllPath -ErrorAction Stop
+        New-ItemProperty -Path $inprocServerKey -Name 'ThreadingModel' -Value 'Both' -PropertyType String -Force -ErrorAction Stop | Out-Null
+        $registeredDll = [string](Get-Item -LiteralPath $inprocServerKey -ErrorAction Stop).GetValue('')
+        $threadingModel = [string](Get-ItemProperty -LiteralPath $inprocServerKey -Name 'ThreadingModel' -ErrorAction Stop).ThreadingModel
+        if (-not $registeredDll.Equals($dllPath,[StringComparison]::OrdinalIgnoreCase) -or $threadingModel -ne 'Both') {
+            throw [Security.SecurityException]::new('AMSI provider registration read-back failed.')
+        }
+        if (-not (Test-Path -LiteralPath $providerKey)) {
+            throw [Security.SecurityException]::new('AMSI provider list key read-back failed.')
+        }
+    } catch {
+        try { if (Test-Path -LiteralPath $clsidKey) { Remove-Item -LiteralPath $clsidKey -Recurse -Force -ErrorAction SilentlyContinue } } catch {}
+        try { if (Test-Path -LiteralPath $providerKey) { Remove-Item -LiteralPath $providerKey -Recurse -Force -ErrorAction SilentlyContinue } } catch {}
+        throw
+    }
+    New-ItemProperty -Path $stateKey -Name 'AmsiProviderClsid' -Value $amsiProviderClsid -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path $stateKey -Name 'AmsiProviderDll' -Value $dllPath -PropertyType String -Force | Out-Null
+    Write-VgtInstallPhase -Phase 'AmsiProvider' -State 'OK' -Detail ("{0}|{1}" -f $amsiProviderClsid,$dllPath)
+}
+
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = [Security.Principal.WindowsPrincipal]::new($identity)
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
@@ -549,6 +605,7 @@ if (Test-Path -LiteralPath $legacyInstallPayload) {
 # after the copy, so a payload swapped during the copy window fails closed.
 Assert-VgtInstalledPayload -StageRoot $resolvedPayload -InstallRoot $installRoot -BrandingRoot $brandingRoot -Certificate $certificate
 Write-VgtInstallPhase -Phase 'Files' -State 'OK' -Detail $installRoot
+Register-VgtAmsiProvider -InstallRoot $installRoot -Certificate $certificate
 
 $operatorGroupCreated = $false
 if (-not (Get-LocalGroup -Name $operatorGroup -ErrorAction SilentlyContinue)) {

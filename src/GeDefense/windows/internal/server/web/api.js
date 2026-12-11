@@ -495,3 +495,23 @@ export function setStyxWhitelist({action='add',entry='',entries=[],reason=''}={}
     signal:AbortSignal.timeout(30000),
   });
 }
+
+export function getGiefCapability(){
+  return api('/api/v1/gief/capability',{signal:AbortSignal.timeout(10000)});
+}
+
+export function getV6Posture(){
+  return api('/api/v1/v6/posture',{signal:AbortSignal.timeout(10000)});
+}
+
+export function getXdrSbc(){
+  return api('/api/v1/xdr/sbc',{signal:AbortSignal.timeout(10000)});
+}
+
+export function getXdrSecCrit(){
+  return api('/api/v1/xdr/sec-crit',{signal:AbortSignal.timeout(10000)});
+}
+
+export function getV6Isolation(){
+  return api('/api/v1/v6/isolation',{signal:AbortSignal.timeout(10000)});
+}

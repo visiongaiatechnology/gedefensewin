@@ -68,8 +68,12 @@ func TestPostureReturnsStaleCacheWithoutBlocking(t *testing.T) {
 func TestPostureColdStartNeverInventsHealthyState(t *testing.T) {
 	engine := &Engine{script: `C:
 onexistent\script.ps1`, operationRoot: t.TempDir()}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
+	// A cold start whose native audit context is already cancelled must fail
+	// instead of returning a zero-value Result that could be read as "all
+	// controls healthy". (The former PowerShell path failed on a missing
+	// script; the native path is measured and fails on cancellation.)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
 	result, err := engine.Posture(ctx)
 	if err == nil {
 		t.Fatal("unavailable initial audit must return an error")

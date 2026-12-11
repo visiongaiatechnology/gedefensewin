@@ -1,0 +1,60 @@
+# STATUS: PLATIN VGT SUPREME
+#
+# VgtShield.sys - VGT GeDefense kernel enforcement stub (KMDF/WDM hybrid design).
+#
+# CURRENT STATE: DESIGN SOURCE ONLY. The build is BLOCKED on this host and in
+# this repository configuration:
+#   1. The Windows Driver Kit is not installed (kernel headers
+#      ...\Windows Kits\10\Include\10.0.26100.0\km are absent); verified by
+#      build/VgtBuildKernel.ps1.
+#   2. The intended window-drivers-rs integration (wdk / wdk-sys / wdk-build)
+#      is deliberately NOT enabled: the repository forbids unvetted external
+#      dependencies and no vendored, security-reviewed copy is approved.
+#   3. cargo build therefore fails deterministically in build.rs with a
+#      "BLOCKED" report instead of producing a non-functional binary.
+#
+# The crate is a pure `no_std` FFI skeleton so the safety design (NTSTATUS error
+# handling, bounded policy cache, boot circuit breaker, inverted-call bridge) is
+# reviewable today. See docs/KERNEL-VGTSHIELD-DESIGN.md.
+#
+# Never enable a signed/unsigned driver from this source without the Driver
+# Verifier matrix in the design document.
+
+[package]
+name = "vgt-shield"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.83"
+description = "VGT GeDefense VgtShield.sys kernel enforcement stub (design/build-gated)"
+publish = false
+build = "build.rs"
+
+[lib]
+name = "vgt_shield"
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+# Intended target integration (must not be enabled before approval):
+#
+# [build-dependencies]
+# wdk-build = "0.4"
+#
+# [dependencies]
+# wdk = "0.4"
+# wdk-sys = "0.4"
+# wdk-panic = "0.4"
+
+[dependencies]
+
+[profile.dev]
+panic = "abort"
+debug = false
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1
+debug = false
+
+[workspace]

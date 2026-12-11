@@ -1,6 +1,6 @@
 <div align="center">
 
-<img width="256" height="256" alt="GeDefense Windows" src="https://github.com/user-attachments/assets/978d2835-c915-473d-9995-d315efaa869c" />
+<img width="256" alt="GeDefense Titan" src="branding/gedefense-logo-v1.png" />
 
 # VGT GeDefense Titan
 
@@ -9,7 +9,7 @@
 [English](README.md) · [Deutsch](README.de.md) · [Русский](README.ru.md) · **中文**
 
 [![许可证](https://img.shields.io/badge/License-AGPL--3.0--only-blue?style=for-the-badge)](LICENSE)
-[![版本](https://img.shields.io/badge/Version-6.1.0-orange?style=for-the-badge)](https://github.com/visiongaiatechnology/gedefensewin/releases)
+[![版本](https://img.shields.io/badge/Version-6.3.0-orange?style=for-the-badge)](https://github.com/visiongaiatechnology/gedefensewin/releases/tag/v6.3.0)
 [![状态](https://img.shields.io/badge/Status-Public_Beta-yellow?style=for-the-badge)](#public-beta-advisory)
 [![平台](https://img.shields.io/badge/Platform-Windows_11_x64-lightgrey?style=for-the-badge&logo=windows)](#system-requirements)
 [![控制平面](https://img.shields.io/badge/Control_Plane-Local%2FSovereign-brightgreen?style=for-the-badge)](#local-sovereignty-and-privacy)
@@ -31,9 +31,9 @@
 <img width="1536" height="1024" alt="GeDefense_ Real Security, Many Feathers" src="https://github.com/user-attachments/assets/68406427-a185-4fa5-b06a-af874a747dcb" />
 
 > [!IMPORTANT]
-> **安装程序更新（6.0.0）：**此前的自签名 PowerShell 引导程序在全新 Windows 系统上可能因 VGT 证书不受信任而失败。本版本现使用品牌化的 **Inno Setup 安装程序**，在您接受许可证后自动导入测试版证书——无需再手动处理证书。
+> **GeDefense Windows 6.3.0 (`v6.3.0`)：** 将周期性策略校验与安全加固审计全面迁移至 **原生 WinAPI/COM**（消除每小时约 92 次 PowerShell 进程启动，审计降至 `~30–90 ms`），新增无外部 crate 的 Rust **AMSI 提供程序** + DACL 加固代理基础（需外部代码签名后启用），加入 **ETW-Ti**、**PPL** 与 **ELAM / `VgtShield.sys`** 内核准备（无 WDK/MVI 签名驱动时保持 `USER_MODE_ONLY`），并在托盘、Center 窗口、Web UI（`TITAN 6.3`）和 Inno Setup `7.1.1` 中启用全新 **GeDefense Titan** 徽标。详情参见 [CHANGELOG.md](CHANGELOG.md)。
 >
-> **[下载 GeDefense Windows 6.1.0 安装程序](https://github.com/visiongaiatechnology/gedefensewin/releases/download/v6.1.0/GeDefense-Setup-Inno-x64-v6.1.0.exe)**
+> **[下载 GeDefense Windows 6.3.0 安装程序 (x64)](https://github.com/visiongaiatechnology/gedefensewin/releases/download/v6.3.0/GeDefense-Setup-Inno-x64-v6.3.0.exe)** · **[SHA-256](https://github.com/visiongaiatechnology/gedefensewin/releases/download/v6.3.0/GeDefense-Setup-Inno-x64-v6.3.0.exe.sha256)** · **[源码归档 (v6.3.0)](https://github.com/visiongaiatechnology/gedefensewin/releases/download/v6.3.0/VGT_GeDefense_Windows_6.3.0_Source.zip)**
 
 ## 🌐 GeDefense 宇宙
 
@@ -53,13 +53,13 @@ GeDefense 是一套本地优先的安全架构，覆盖 Linux、Windows、Androi
 ## ⚠️ 公开测试版公告
 
 > [!IMPORTANT]
-> **状态：公开测试版——GeDefense Windows 6.1.0。**
+> **状态：公开测试版——GeDefense Windows 6.3.0。**
 >
 > GeDefense Titan 正在积极开发中。**此测试版可能包含错误，包括安全缺陷。**我们持续进行加固、测试和修复，并欢迎每一份可复现的报告。
 >
 > - 请先在测试系统上使用测试版，保留备份，不要将其作为生产环境中唯一的安全控制措施。
 > - 请通过 [GitHub Issues](https://github.com/visiongaiatechnology/gedefensewin/issues) 报告错误、安全问题和功能请求，或按照 [SECURITY.md](SECURITY.md) 负责任地进行披露。
-> - 此版本为**自签名**，**没有公共 CA 信任**；目前尚无 RFC 3161 时间戳、CRL/OCSP 撤销路径或外部锚定的防回滚通道。因此，6.1.0 **不是可公开信任的发布版本**。参见[验证与信任](#verification-and-trust)。
+> - 此版本为**自签名**，**没有公共 CA 信任**；目前尚无 RFC 3161 时间戳、CRL/OCSP 撤销路径或外部锚定的防回滚通道。因此，6.3.0 **不是可公开信任的发布版本**。参见[验证与信任](#verification-and-trust)。
 > - 核心架构由自动化发布门禁验证（Go race、Go vet、govulncheck、SBOM、来源证明、安装程序和发布门禁）。实际安装和安全策略变更仍应在隔离的测试虚拟机上执行。
 
 ---
@@ -96,17 +96,17 @@ Titan 结合了以下内容：
 ---
 
 
-## 6.1.0 新增内容（[CHANGELOG.md](CHANGELOG.md)）
+## 6.3.0 新增内容（[CHANGELOG.md](CHANGELOG.md)）
 
-- **Microsoft Defender Deep Symbiosis（`GeDefense × Defender`）：**覆盖 **16 个 Defender Operational 事件 ID**（ASR `1121`/`1122`、受控文件夹访问 `1123`/`1124`、网络保护 `1125`/`1126`、修复失败 `1118`/`1119`、防篡改 `5001`–`5013`）的双向实时协同，支持 60 秒冷却自动自愈、经过 Authenticode 验证的 `MpCmdRun.exe` **Titan Artifact Oracle**、双向 `FairScorer` 信任桥接以及按需扫描/协调 API（`/api/v1/mhx/defender/scan-file`、`/defender/reconcile`）。
-- **可逆 `NtSuspendProcess` 进程树遏制与 Glass 2100 XDR 界面：**基于 CreationTime、ImagePath、Protected-OS 与自我保护校验的进程树冻结、人工确认恢复（`RESUME CONTAINED PROCESS`）和有序终止，并在 **MHX XDR** 视图提供完整控制。
-- **设置向导中的离线 `AGENTS.md`（零远程 AI 接口）：**在首次运行向导和**系统**页面支持生成、复制并下载针对当前 Windows 版本、已安装软件及开发工具链定制的 `AGENTS.md` 与启动提示词（含可选 `setupDevRoots`），不暴露任何 AI 控制接口或密钥。
-- **稳定性修复与 Inno Setup 7 UTF-8 BOM 修正：**单条跳过超宽 Spamhaus NDJSON 前缀（`< /16`、`< /32`）避免整个情报源失败；损坏的 App Control JSON 自动隔离恢复；`rateLong` 限流按路径隔离；所有 Inno Setup 安装脚本和 4 国语言条款文件统一附带 UTF-8 BOM（`EF BB BF`）。
-- **V6 Sovereign 基础（来自 6.0.0）：**V6 反间谍软件传感器（BYOVD、摄像头/麦克风/屏幕/位置、持久化、LSASS）、带外 Ed25519 Witness、StyX 出站遥测与执行、紧急锁定、AppContainer ParserCells、原生 ETW/WFP/TPM 姿态、23 项 VGT-100 安全修复及 Go `1.26.11`。
+- **原生 WinAPI 控制平面（稳态下零周期性 PowerShell 启动）：** 将每分钟允许列表校验（`Set-VgtMhxApplicationAllow.ps1`）、10 分钟策略协调和 `Audit()` 审计迁移至原生 Windows 防火墙 COM（`INetFwPolicy2`/`INetFwRules`，仅在漂移时变更并带回读与 SHA-256 指纹校验，`~50–65 ms`）、原生 Registry/SCM/签名校验 `MpClient.dll` 读取（`~30–90 ms`，诚实输出 `UnverifiedFields`）及 `ProtectionReceipt` 门控。*（显式操作员变更及 12 小时威胁情报同步 `Sync-VgtMhxFirewall.ps1` 仍为已签名 PowerShell 事务。）*
+- **原生 AMSI 提供程序基础（`src/GeDefense/amsi-provider/` + `internal/amsi/`）：** 无外部依赖的 Rust `cdylib`（`IAntimalwareProvider`，45 ms 预算，fail-open），校验 `LocalSystem`（`S-1-5-18`）服务端令牌并对接受 DACL 保护的 Go 命名管道代理（`\\.\pipe\vgt-gedefense-amsi`）。*（暂未随测试版载荷启用；实时激活需外部公共代码签名。）*
+- **ETW-Ti、PPL 与内核准备（`USER_MODE_ONLY`）：** 集成 `Microsoft-Windows-Threat-Intelligence` 消费者（`VGTGeDefenseV6ETW`）、PPL 服务保护 API（`SERVICE_LAUNCH_PROTECTED_ANTIMALWARE_LIGHT`）及含启动熔断器的 `VgtElam` / `VgtShield.sys` 源码（驱动构建在获取 WDK、MVI 与 EV 签名之前保持外部受阻）。
+- **全新 GeDefense Titan 品牌视觉：** 在系统托盘、Center 窗口/任务栏图标、Web UI（`TITAN 6.3`）、原生安装程序、Inno Setup `7.1.1` 及多语言 README 中统一启用全新盾牌徽标。
+- **包含 6.1.0 / 6.2.0 能力：** 反间谍软件 Wave 0–3、Microsoft Defender Deep Symbiosis（16 个事件 ID、Titan Artifact Oracle、`FairScorer`）、可逆 `NtSuspendProcess` 进程树遏制与离线 `AGENTS.md` 引导。
 
 ## 为关键场景而构建
 
-GeDefense Windows 6.1.0 面向需要在隔离、受监管或离线环境中保持控制权的 Windows 11 终端：仅本地控制平面、无云依赖、可验证证据、受限资源和明确响应边界。这**并非**完整保护的声明：内核/固件失陷、恶意本地管理员和完整供应链失陷仍超出产品边界；该构建为自签名，仍属公开测试版。
+GeDefense Windows 6.3.0 面向需要在隔离、受监管或离线环境中保持控制权的 Windows 11 终端：仅本地控制平面、无云依赖、可验证证据、受限资源和明确响应边界。这**并非**完整保护的声明：内核/固件失陷、恶意本地管理员和完整供应链失陷仍超出产品边界；该构建为自签名，仍属公开测试版。
 
 ## 架构
 
@@ -147,12 +147,12 @@ VGTGeDefense Windows Service (LocalSystem)     sovereign control plane
 
 ## 安装
 
-1. 从[发布页面](https://github.com/visiongaiatechnology/gedefensewin/releases)下载 `GeDefense-Setup-Inno-x64-v6.1.0.exe`。
+1. 从[发布页面](https://github.com/visiongaiatechnology/gedefensewin/releases)下载 `GeDefense-Setup-Inno-x64-v6.3.0.exe`。
 2. 测量并检查工件：
 
    ```powershell
-   Get-FileHash -Algorithm SHA256 .\GeDefense-Setup-Inno-x64-v6.1.0.exe
-   Get-AuthenticodeSignature .\GeDefense-Setup-Inno-x64-v6.1.0.exe
+   Get-FileHash -Algorithm SHA256 .\GeDefense-Setup-Inno-x64-v6.3.0.exe
+   Get-AuthenticodeSignature .\GeDefense-Setup-Inno-x64-v6.3.0.exe
    ```
 
    当前安装程序为**自签名**。只有在已经信任 VGT 证书的主机上，`Get-AuthenticodeSignature` 才会报告 `Valid`；对于其他所有主机，预期状态为 `NotTrusted`/`UnknownError`。测得的 SHA-256 必须与 `SHA256SUMS.txt` 以及发布版本的 `.sha256` sidecar 一致。

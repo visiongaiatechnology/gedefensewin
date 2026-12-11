@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -18,6 +19,19 @@ import (
 	"github.com/visiongaiatechnology/gedefense/windows/internal/spyware"
 	"github.com/visiongaiatechnology/gedefense/windows/internal/winapi"
 )
+
+func (r *v6Runtime) ExtendedPosture() winapi.ExtendedPosture {
+	posture, _ := winapi.ReadExtendedPosture()
+	return posture
+}
+
+func (r *v6Runtime) RawInputListeners() []winapi.RawInputListener {
+	listeners, err := winapi.EnumerateRawInputListeners()
+	if err != nil {
+		return []winapi.RawInputListener{}
+	}
+	return listeners
+}
 
 // BootPosture measures the hardware boot & firmware posture (TPM 2.0, TCG WBCL,
 // Secure Boot, VBS/HVCI) for the V6 Sovereign status projection.
@@ -45,9 +59,17 @@ var (
 	procEvtRender = wevtapi.NewProc("EvtRender")
 	procEvtClose  = wevtapi.NewProc("EvtClose")
 
-	lsassSeenMu sync.Mutex
-	lsassSeen   = make(map[string]struct{}, 128)
+	lsassSeenMu       sync.Mutex
+	lsassSeen         = make(map[string]struct{}, 128)
+	lsassLastRecordID uint64
+	binSigCacheMu     sync.Mutex
+	binSigCache       = make(map[string]cachedSigEntry, 256)
 )
+
+type cachedSigEntry struct {
+	status  string
+	expires time.Time
+}
 
 const (
 	desktopReadObjects       = 0x0001
@@ -70,10 +92,15 @@ func readHostSecurityPosture() (spyware.SecurityPosture, error) {
 	return spyware.ReadSecurityPosture()
 }
 
-// probeHostWorkstationLock checks the active input desktop honestly. A service
-// running in Session 0 normally receives ACCESS_DENIED and reports UNAVAILABLE
-// with locked=false so capability findings assume the desktop may be active.
+// probeHostWorkstationLock queries the active interactive console session via
+// WTSQuerySessionInformationW (WTSSessionInfoEx), which works reliably even
+// from LocalSystem Session 0 without OpenInputDesktop ACCESS_DENIED blindspots.
 func probeHostWorkstationLock() (bool, string) {
+	if _, state, _ := winapi.WorkstationLockState(); state == winapi.WorkstationStateLocked {
+		return true, v6LockLocked
+	} else if state == winapi.WorkstationStateUnlocked {
+		return false, v6LockUnlocked
+	}
 	desktop, _, _ := procOpenInputDesktop.Call(0, 0, desktopReadObjects)
 	if desktop == 0 {
 		return false, v6LockUnavailable
@@ -154,12 +181,22 @@ func readHostPersistenceObservations() ([]spyware.PersistenceObservation, error)
 		recordErr(err)
 	}
 
+	// Tarrask hidden scheduled tasks (registered task Id without SD Security Descriptor)
+	scanTarraskHiddenTasks(now, &result)
+
+	// Per-user COM CLSID hijacking (InprocServer32 / LocalServer32 / TreatAs)
+	scanUserCOMHijacks(now, &result)
+
+	// Event-log persistence subscriptions (WMI EventID 5860/5861, BITS EventID 59)
+	pollPersistenceEventLogs(now, &result)
+
 	return result, firstErr
 }
 
-// pollHostLSASSAccessEvents probes Security channel readability for 4656/4663.
-// If the Security log requires SeSecurityPrivilege and denies access, it reports
-// the real OS boundary error instead of claiming healthy coverage.
+// pollHostLSASSAccessEvents probes Security channel 4656/4663 using a
+// monotonic EventRecordID bookmark cursor after the initial window, filtering
+// strictly to ObjectName *\lsass.exe and resolving real Authenticode/Catalog
+// signatures so Microsoft allowlisted readers do not false-positive.
 func pollHostLSASSAccessEvents(ctx context.Context) ([]hostLSASSEvent, error) {
 	if ctx != nil && ctx.Err() != nil {
 		return nil, ctx.Err()
@@ -168,7 +205,18 @@ func pollHostLSASSAccessEvents(ctx context.Context) ([]hostLSASSEvent, error) {
 	if err != nil {
 		return nil, err
 	}
-	queryPtr, err := syscall.UTF16PtrFromString(`*[System[(EventID=4656 or EventID=4663)]]`)
+
+	lsassSeenMu.Lock()
+	sinceRecordID := lsassLastRecordID
+	lsassSeenMu.Unlock()
+
+	queryExpr := `*[System[(EventID=4656 or EventID=4663)]]`
+	flags := uintptr(evtQueryChannelPath | evtQueryReverseDirection)
+	if sinceRecordID > 0 {
+		queryExpr = `*[System[(EventID=4656 or EventID=4663) and EventRecordID>` + strconv.FormatUint(sinceRecordID, 10) + `]]`
+		flags = uintptr(evtQueryChannelPath)
+	}
+	queryPtr, err := syscall.UTF16PtrFromString(queryExpr)
 	if err != nil {
 		return nil, err
 	}
@@ -176,7 +224,7 @@ func pollHostLSASSAccessEvents(ctx context.Context) ([]hostLSASSEvent, error) {
 		0,
 		uintptr(unsafe.Pointer(channelPtr)),
 		uintptr(unsafe.Pointer(queryPtr)),
-		evtQueryChannelPath|evtQueryReverseDirection,
+		flags,
 	)
 	if handle == 0 {
 		if callErr != nil && callErr != syscall.Errno(0) {
@@ -202,6 +250,7 @@ func pollHostLSASSAccessEvents(ctx context.Context) ([]hostLSASSEvent, error) {
 		returned = uint32(len(eventHandles))
 	}
 	var out []hostLSASSEvent
+	var highestRecID uint64 = sinceRecordID
 	for i := uint32(0); i < returned; i++ {
 		eh := eventHandles[i]
 		if eh == 0 {
@@ -212,7 +261,11 @@ func pollHostLSASSAccessEvents(ctx context.Context) ([]hostLSASSEvent, error) {
 		if xmlText == "" {
 			continue
 		}
+		if recVal, recErr := strconv.ParseUint(strings.TrimSpace(extractXMLTagText(xmlText, "EventRecordID")), 10, 64); recErr == nil && recVal > highestRecID {
+			highestRecID = recVal
+		}
 		if ev, key, ok := parseLSASSEventXML(xmlText); ok {
+			ev.CallerSignature = resolveHostBinarySignature(ev.CallerImage)
 			lsassSeenMu.Lock()
 			if len(lsassSeen) > 2048 {
 				lsassSeen = make(map[string]struct{}, 128)
@@ -226,6 +279,13 @@ func pollHostLSASSAccessEvents(ctx context.Context) ([]hostLSASSEvent, error) {
 				out = append(out, ev)
 			}
 		}
+	}
+	if highestRecID > sinceRecordID {
+		lsassSeenMu.Lock()
+		if highestRecID > lsassLastRecordID {
+			lsassLastRecordID = highestRecID
+		}
+		lsassSeenMu.Unlock()
 	}
 	return out, nil
 }
@@ -249,11 +309,15 @@ func renderLSASSEventXML(eventHandle uintptr) string {
 }
 
 func parseLSASSEventXML(xmlText string) (hostLSASSEvent, string, bool) {
-	if !strings.Contains(strings.ToLower(xmlText), "lsass.exe") {
+	objectName := strings.ToLower(strings.TrimSpace(extractXMLDataValue(xmlText, "ObjectName")))
+	if !strings.HasSuffix(objectName, `\lsass.exe`) {
 		return hostLSASSEvent{}, "", false
 	}
 	processName := extractXMLDataValue(xmlText, "ProcessName")
 	if processName == "" {
+		return hostLSASSEvent{}, "", false
+	}
+	if strings.EqualFold(filepath.Base(strings.TrimSpace(processName)), "lsass.exe") {
 		return hostLSASSEvent{}, "", false
 	}
 	accessStr := strings.TrimSpace(extractXMLDataValue(xmlText, "AccessMask"))
@@ -270,6 +334,41 @@ func parseLSASSEventXML(xmlText string) (hostLSASSEvent, string, bool) {
 		CallerImage:     processName,
 		CallerSignature: "unverified",
 	}, recID + "|" + processName + "|" + accessStr, true
+}
+
+func resolveHostBinarySignature(imagePath string) string {
+	clean := strings.TrimSpace(imagePath)
+	if clean == "" {
+		return "unverified"
+	}
+	key := strings.ToLower(clean)
+	now := time.Now().UTC()
+	binSigCacheMu.Lock()
+	if entry, ok := binSigCache[key]; ok && now.Before(entry.expires) {
+		binSigCacheMu.Unlock()
+		return entry.status
+	}
+	binSigCacheMu.Unlock()
+
+	info, err := winapi.VerifyCodeSignature(clean)
+	status := "invalid"
+	if err == nil && info.Trusted {
+		if info.Status == winapi.CodeSigCatalog {
+			status = "catalog"
+		} else {
+			status = "signed"
+		}
+	} else if info.Status != "" {
+		status = string(info.Status)
+	}
+
+	binSigCacheMu.Lock()
+	if len(binSigCache) >= 2048 {
+		binSigCache = make(map[string]cachedSigEntry, 256)
+	}
+	binSigCache[key] = cachedSigEntry{status: status, expires: now.Add(10 * time.Minute)}
+	binSigCacheMu.Unlock()
+	return status
 }
 
 func extractXMLDataValue(xmlText, field string) string {
@@ -323,8 +422,12 @@ func scanSubkeyValue(root syscall.Handle, subkey, valueName string, kind spyware
 		vals, _ := readKeyValueStrings(child, valueName)
 		_ = syscall.RegCloseKey(child)
 		for _, val := range vals {
+			valueData := val
+			if kind == spyware.PersistencePrintMonitor {
+				valueData = resolvePrintMonitorDriverPath(val)
+			}
 			*out = append(*out, spyware.PersistenceObservation{
-				Kind: kind, KeyPath: filepath.Join(`HKLM`, subkey, name), ValueName: valueName, ValueData: val, ObservedUTC: now,
+				Kind: kind, KeyPath: filepath.Join(`HKLM`, subkey, name), ValueName: valueName, ValueData: valueData, ObservedUTC: now,
 			})
 			if len(*out) >= maxPersistencePerScan {
 				break
@@ -332,6 +435,22 @@ func scanSubkeyValue(root syscall.Handle, subkey, valueName string, kind spyware
 		}
 	}
 	return nil
+}
+
+func resolvePrintMonitorDriverPath(value string) string {
+	trimmed := strings.TrimSpace(strings.Trim(value, `"`))
+	if trimmed == "" || strings.ContainsAny(trimmed, `\/`) {
+		return value
+	}
+	sysRoot := strings.TrimSpace(os.Getenv("SystemRoot"))
+	if sysRoot == "" {
+		sysRoot = `C:\Windows`
+	}
+	candidate := filepath.Join(sysRoot, "System32", trimmed)
+	if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+		return candidate
+	}
+	return value
 }
 
 func scanAllStringValues(root syscall.Handle, subkey string, kind spyware.PersistenceKind, now time.Time, out *[]spyware.PersistenceObservation) error {

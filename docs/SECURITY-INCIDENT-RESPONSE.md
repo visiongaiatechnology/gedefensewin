@@ -53,7 +53,7 @@
 
 - Dienststatus, Loopback-API, Schutzmodus, Feed-Generation und Evidenz-Verify nach jedem Eingriff prüfen.
 - `POST /api/v1/titan/verify` / Titan-Verifikation und Evidenz-Checkpoint ausführen.
-- Root Cause im `Next.md`-Checkpoint festhalten: Zeit, Scope, Beweise, Fix, Tests, Restrisiko.
+- Root Cause im Incident-Log / Post-Mortem festhalten: Zeit, Scope, Beweise, Fix, Tests, Restrisiko.
 - Innerhalb von 24 h: Findings/Regressionstests, Kommunikation, ggf. Risk Acceptance mit Ablaufdatum.
 
 ## 5. Nachweise / Befehle

@@ -75,7 +75,6 @@ func (e *Engine) SetMode(parent context.Context, mode string) error {
 	e.mu.Lock()
 	e.mode = mode
 	e.mu.Unlock()
-	e.refreshKernelEnforcement(ctx)
 	e.setProtectionHealth("VERIFIED")
 	return nil
 }
@@ -101,7 +100,6 @@ func (e *Engine) rollbackMode(previous string) error {
 	if err := e.persistMode(previous); err != nil {
 		rollbackErrors = append(rollbackErrors, fmt.Errorf("mode-state rollback: %w", err))
 	}
-	e.refreshKernelEnforcement(ctx)
 	return errors.Join(rollbackErrors...)
 }
 
@@ -135,18 +133,11 @@ func (e *Engine) applyVerifiedMode(ctx context.Context, mode string) error {
 		}
 		e.kernelEnforcement.Store(false)
 	}
+	// The signed transaction verified every applied OS effect end-to-end; the
+	// receipt allows the periodic reconciliation to prove the same state natively
+	// instead of re-running the PowerShell transaction every ten minutes.
+	e.recordProtectionVerification(mode)
 	return nil
-}
-
-func (e *Engine) refreshKernelEnforcement(parent context.Context) {
-	ctx, cancel := context.WithTimeout(parent, time.Minute)
-	defer cancel()
-	result, err := e.protection.ApplyAppControl(ctx, "Status")
-	if err != nil {
-		_ = e.ledger.Append("mhx.appcontrol", "status", "unavailable")
-		return
-	}
-	e.kernelEnforcement.Store(result.KernelEnforcement)
 }
 
 func (e *Engine) acquirePolicy(ctx context.Context) error {
@@ -200,8 +191,7 @@ func (e *Engine) Applications(ctx context.Context) ([]ApplicationAllow, error) {
 		return nil, err
 	}
 	defer e.releasePolicy()
-	result, err := e.protection.Applications(ctx, "List", "")
-	return result.Entries, err
+	return e.listApplicationAllowPolicy(ctx)
 }
 
 func (e *Engine) SetApplication(ctx context.Context, action, path string) ([]ApplicationAllow, error) {
@@ -252,7 +242,7 @@ func (e *Engine) allowVerificationLoop(stop <-chan struct{}) {
 		case <-timer.C:
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 			if err := e.acquirePolicy(ctx); err == nil {
-				_, verifyErr := e.protection.Applications(ctx, "Verify", "")
+				_, verifyErr := e.syncApplicationAllowPolicy(ctx)
 				e.releasePolicy()
 				if verifyErr != nil {
 					if e.Mode() == "sovereign" {
@@ -292,6 +282,19 @@ func (e *Engine) ReconcilePolicy(parent context.Context) error {
 	recentlyVerified := e.protectionHealth == "VERIFIED" && time.Since(e.protectionVerifiedUTC) < 30*time.Second
 	e.mu.RUnlock()
 	if recentlyVerified {
+		return nil
+	}
+
+	// Native read-back first: when the signed transaction's receipt is valid for
+	// the current mode and every observable OS effect still matches, no
+	// PowerShell transaction is spawned. Any drift falls through to the signed
+	// correction transaction below.
+	if nativeErr := e.verifyNativeStateForReconcile(ctx, e.Mode()); nativeErr == nil {
+		e.setProtectionHealth("VERIFIED")
+		if err := e.ledger.Append("mhx.enforcement", "policy-reconciliation", "native-verified"); err != nil {
+			e.setProtectionHealth("DEGRADED")
+			return fmt.Errorf("native policy reconciliation evidence commit: %w", err)
+		}
 		return nil
 	}
 

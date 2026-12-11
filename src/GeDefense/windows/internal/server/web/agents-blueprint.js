@@ -1,7 +1,7 @@
 // STATUS: DIAMANT VGT SUPREME
 'use strict';
 /**
- * GeDefense Windows 6.1.0 — Offline AGENTS.md & Starter-Prompt Generator.
+ * GeDefense Windows 6.3.0 — Offline AGENTS.md & Starter-Prompt Generator.
  *
  * Security invariant (vgt-security-master / user constraint):
  *   - NEVER exposes, contacts, or simulates any central/remote AI API.
@@ -11,7 +11,7 @@
  *     followed by authenticated local control-plane API calls (127.0.0.1:17831).
  */
 
-export const AGENT_DEFAULT_VERSION = '6.1.0';
+export const AGENT_DEFAULT_VERSION = '6.3.0';
 const MAX_CUSTOM_LINES = 32;
 const MAX_LINE_LEN = 260;
 
@@ -143,7 +143,7 @@ Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
 
 ---
 
-## Phase 2 · Live-Zustand der lokalen GeDefense-6.1.0-Control-Plane (Read-Only)
+## Phase 2 · Live-Zustand der lokalen GeDefense-6.3.0-Control-Plane (Read-Only)
 
 Lies vor jeder Änderung den tatsächlichen Zustand aller Engine-Schichten aus \`${localControlOrigin()}\`:
 
@@ -185,7 +185,7 @@ Wäge jede Regel anhand der real erkannten Software und Nutzerrolle ab. Frage de
 - \`FIND-WIN-009\` erzwingt mindestens ein **SHA-256-Pin** oder einen **Authenticode-Signer-Pin** (reine Dateinamen ohne Krypto-Pinning werden serverseitig abgewiesen).
 - Halte alle Sentinel-Signaturen und System-App-Prüfungen aktiv; nimm nur reproduzierbare False-Positives mit Hash/Signer auf die Whitelist.
 
-### 5. Defender Deep Symbiosis & Reversible Containment (\`6.1.0\`)
+### 5. Defender Deep Symbiosis & Reversible Containment (\`6.3.0\`)
 - Prüfe \`GET /api/v1/mhx/symbiosis\`: Defender Symbiosis verknüpft 16 Defender-Event-IDs mit dem \`FairScorer\` und dem Titan-Artifact-Oracle. Synchronisiere bei Bedarf über \`POST /api/v1/mhx/defender/reconcile\` oder triggere gezielte Einzelprüfung mit \`POST /api/v1/mhx/defender/scan-file\`.
 - Falls MHX einen verdächtigen Prozessbaum per \`NtSuspendProcess\` eingefroren hat (\`GET /api/v1/mhx/containments\`): **NIEMALS automatisch fortsetzen!** Prüfe zuerst den Korrelations-/Defender-Befund und hole explizite menschliche Freigabe vor \`POST /api/v1/mhx/containments/{id}/resume\` (\`"confirmation": "RESUME CONTAINED PROCESS"\`).
 

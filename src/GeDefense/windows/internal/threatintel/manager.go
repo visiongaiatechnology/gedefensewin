@@ -111,7 +111,7 @@ func NewManager(root string) (*Manager, error) {
 		root: root,
 		client: &http.Client{
 			Transport: transport,
-			Timeout:   60 * time.Second,
+			Timeout:   35 * time.Second,
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
@@ -238,7 +238,7 @@ func (m *Manager) Sync(ctx context.Context) error {
 	results := make([]fetchResult, len(catalog))
 	var workers sync.WaitGroup
 	workers.Add(len(catalog))
-	sem := make(chan struct{}, 3)
+	sem := make(chan struct{}, len(catalog))
 	for index, source := range catalog {
 		previous, hasPrevious := candidate[source.Key]
 		go func(index int, source Source, previous sourceSnapshot, hasPrevious bool) {
@@ -304,9 +304,15 @@ func (m *Manager) Sync(ctx context.Context) error {
 		}
 		source := results[index].source
 		var previousReference *sourceSnapshot
+		var prevIndicators []string
 		if previous, hasPrevious := candidate[source.Key]; hasPrevious {
 			previousCopy := previous
 			previousReference = &previousCopy
+			prevIndicators = previous.Indicators
+		}
+		if _, guardErr := ValidateFeedTransition(prevIndicators, results[index].indicators, source.Action == ActionBlock); guardErr != nil {
+			results[index].err = guardErr
+			continue
 		}
 		authorityDocument, authorityErr := m.verifyFetchedAuthority(source, results[index].indicators, previousReference)
 		if authorityErr != nil {
@@ -334,6 +340,7 @@ func (m *Manager) Sync(ctx context.Context) error {
 	fresh := 0
 	blockingReady := 0
 	aggregate := 0
+	var failedFeeds []string
 	for index, source := range catalog {
 		result := results[index]
 		state := result.state
@@ -346,18 +353,24 @@ func (m *Manager) Sync(ctx context.Context) error {
 			applyFeedAuthorityState(&state, &result.snapshot)
 			fresh++
 		} else if previous, hasPrevious := previousStates[source.Key]; hasPrevious && !m.snapshotExpired(previous, attempt) {
+			reason := boundedClockError(result.err)
 			state.State = "STALE"
 			state.Indicators = len(previous.Indicators)
 			state.LastSuccessUTC = previous.GeneratedUTC
-			state.Error = "last-known-good generation retained within the hard freshness TTL"
+			state.Error = "last-known-good generation retained: " + reason
+			failedFeeds = append(failedFeeds, source.Name+": "+reason)
 			applyFeedAuthorityState(&state, &previous)
 		} else if previous, hasPrevious := m.snapshots[source.Key]; hasPrevious {
+			reason := boundedClockError(result.err)
 			state.State = "EXPIRED"
-			state.Error = "last-known-good generation exceeded the hard freshness TTL"
+			state.Error = "last-known-good generation expired: " + reason
+			failedFeeds = append(failedFeeds, source.Name+": "+reason)
 			applyFeedAuthorityState(&state, &previous)
 		} else {
+			reason := boundedClockError(result.err)
 			state.State = "UNAVAILABLE"
-			state.Error = "no validated generation available"
+			state.Error = reason
+			failedFeeds = append(failedFeeds, source.Name+": "+reason)
 		}
 		if effectiveAction == ActionBlock && state.Indicators > 0 && (state.State == "CURRENT" || state.State == "STALE") {
 			blockingReady++
@@ -426,7 +439,15 @@ func (m *Manager) Sync(ctx context.Context) error {
 	}
 	if fresh != len(catalog) {
 		state = "DEGRADED"
-		errorText = fmt.Sprintf("%d of %d feeds refreshed; last-known-good data retained where available", fresh, len(catalog))
+		detail := strings.Join(failedFeeds, "; ")
+		if len(detail) > 220 {
+			detail = detail[:220] + "..."
+		}
+		if detail != "" {
+			errorText = fmt.Sprintf("%d of %d feeds refreshed (%s); last-known-good data retained where available", fresh, len(catalog), detail)
+		} else {
+			errorText = fmt.Sprintf("%d of %d feeds refreshed; last-known-good data retained where available", fresh, len(catalog))
+		}
 		nextSync = attempt.Add(FailureRetryInterval)
 	}
 	if clockErr != nil && errorText == "" {
@@ -914,8 +935,8 @@ func hardenedDialContext(ctx context.Context, network, address string) (net.Conn
 	if err != nil {
 		return nil, errors.New("threat feed DNS resolution failed")
 	}
-	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
-	var lastErr error
+	dialer := &net.Dialer{Timeout: 4 * time.Second, KeepAlive: 30 * time.Second}
+	var v4Candidates, v6Candidates []netip.Addr
 	for _, resolved := range addresses {
 		addr := netip.AddrFrom16(resolved.As16()).Unmap()
 		if !validFetchAddress(addr) {
@@ -927,6 +948,17 @@ func hardenedDialContext(ctx context.Context, network, address string) (net.Conn
 		if network == "tcp6" && !addr.Is6() {
 			continue
 		}
+		if addr.Is4() {
+			v4Candidates = append(v4Candidates, addr)
+		} else {
+			v6Candidates = append(v6Candidates, addr)
+		}
+	}
+	ordered := make([]netip.Addr, 0, len(v4Candidates)+len(v6Candidates))
+	ordered = append(ordered, v4Candidates...)
+	ordered = append(ordered, v6Candidates...)
+	var lastErr error
+	for _, addr := range ordered {
 		connection, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(addr.String(), port))
 		if dialErr == nil {
 			return connection, nil

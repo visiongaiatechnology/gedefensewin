@@ -1,0 +1,9 @@
+# Build-time pinning for the GeDefense AMSI provider.
+#
+# The provider is loaded into arbitrary host processes (PowerShell, WSH, .NET,
+# Office, AppContainer hosts). Linking the Universal CRT statically removes any
+# dependency on a CRT DLL being present or resolvable in that host, which keeps
+# the in-proc load deterministic and reduces the import surface to
+# KERNEL32/ole32 (see `cargo build --release` output).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

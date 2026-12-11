@@ -91,7 +91,7 @@ function Read-EnforcementSnapshot {
         throw [Security.SecurityException]::new('Protected network policy metadata validation failed.')
     }
     $indicators = @($snapshot.blockIndicators)
-    if ($indicators.Count -lt 1 -or $indicators.Count -gt $maximumIndicators -or $indicators.Count -ne $ExpectedIndicators) { throw [Security.SecurityException]::new('Indicator count boundary validation failed.') }
+    if ($indicators.Count -lt 1 -or $indicators.Count -gt $maximumIndicators -or $indicators.Count -ne $ExpectedIndicators) { throw [Security.SecurityException]::new("Indicator count boundary validation failed (actual=$($indicators.Count), expected=$ExpectedIndicators).") }
     if ([int]$snapshot.blockingFeedCount -lt 1 -or [int]$snapshot.blockingFeedCount -gt $maximumBlockingFeeds) { throw [Security.SecurityException]::new('Blocking feed cardinality validation failed.') }
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $previous = ''
@@ -126,57 +126,94 @@ function Test-DynamicKeywordSupport {
 }
 
 function Remove-StagingRules {
-    param([Parameter(Mandatory)][string]$Group)
+    param([Parameter(Mandatory)][string]$Group, [object]$CimSession)
+    if ($null -ne $CimSession) {
+        Get-NetFirewallRule -CimSession $CimSession -Group $Group -ErrorAction SilentlyContinue | Remove-NetFirewallRule -CimSession $CimSession -ErrorAction SilentlyContinue
+        return
+    }
     Get-NetFirewallRule -Group $Group -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
 }
 
 function Remove-DynamicObjects {
-    param([Parameter(Mandatory)][Collections.Generic.List[string]]$Ids)
+    param([Parameter(Mandatory)][Collections.Generic.List[string]]$Ids, [object]$CimSession)
+    if ($Ids.Count -eq 0) { return }
+    if ($null -ne $CimSession) {
+        $targetSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($id in $Ids) { [void]$targetSet.Add($id) }
+        $matches = @(Get-NetFirewallDynamicKeywordAddress -CimSession $CimSession -All -ErrorAction SilentlyContinue | Where-Object { $targetSet.Contains([string]$_.Id) })
+        if ($matches.Count -gt 0) {
+            $matches | Remove-NetFirewallDynamicKeywordAddress -CimSession $CimSession -ErrorAction SilentlyContinue
+        }
+        return
+    }
     foreach ($id in $Ids) {
         Remove-NetFirewallDynamicKeywordAddress -Id $id -ErrorAction SilentlyContinue
     }
 }
 
 function Remove-OldRuleGenerations {
-    param([Parameter(Mandatory)][string]$KeepGroup)
+    param([Parameter(Mandatory)][string]$KeepGroup, [object]$CimSession)
+    try {
+        $fw = New-Object -ComObject HNetCfg.FwPolicy2
+        $toRemove = [Collections.Generic.List[string]]::new()
+        foreach ($rule in $fw.Rules) {
+            $g = [string]$rule.Grouping
+            if ($g.StartsWith("$groupPrefix ", [StringComparison]::Ordinal) -and $g -ne $KeepGroup) {
+                [void]$toRemove.Add([string]$rule.Name)
+            }
+        }
+        foreach ($name in $toRemove) {
+            $fw.Rules.Remove($name)
+        }
+        return
+    } catch {
+        # Fallback to scoped CIM deletion if COM removal is unavailable.
+    }
+    if ($null -ne $CimSession) {
+        $oldRules = @(Get-NetFirewallRule -CimSession $CimSession -Name 'VGT-GeDefense-TI-*' -ErrorAction SilentlyContinue | Where-Object { $_.Group -like "$groupPrefix *" -and $_.Group -ne $KeepGroup })
+        if ($oldRules.Count -gt 0) {
+            $oldRules | Remove-NetFirewallRule -CimSession $CimSession -ErrorAction Stop
+        }
+        return
+    }
     Get-NetFirewallRule -ErrorAction SilentlyContinue |
         Where-Object { $_.Group -like "$groupPrefix *" -and $_.Group -ne $KeepGroup } |
         Remove-NetFirewallRule -ErrorAction Stop
 }
 
 function Remove-UnreferencedVgtDynamicObjects {
-    param([Parameter(Mandatory)][Collections.Generic.List[string]]$KeepIds)
+    param([Parameter(Mandatory)][Collections.Generic.List[string]]$KeepIds, [object]$CimSession)
     $keep = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($id in $KeepIds) { [void]$keep.Add($id) }
-    foreach ($item in @(Get-NetFirewallDynamicKeywordAddress -All -ErrorAction SilentlyContinue)) {
-        if ([string]$item.Keyword -like "$keywordPrefix*" -and -not $keep.Contains([string]$item.Id)) {
-            Remove-NetFirewallDynamicKeywordAddress -Id ([string]$item.Id) -ErrorAction Stop
+    $allObjects = if ($null -ne $CimSession) {
+        @(Get-NetFirewallDynamicKeywordAddress -CimSession $CimSession -All -ErrorAction SilentlyContinue)
+    } else {
+        @(Get-NetFirewallDynamicKeywordAddress -All -ErrorAction SilentlyContinue)
+    }
+    $stale = @($allObjects | Where-Object { [string]$_.Keyword -like "$keywordPrefix*" -and -not $keep.Contains([string]$_.Id) })
+    if ($stale.Count -gt 0) {
+        if ($null -ne $CimSession) {
+            $stale | Remove-NetFirewallDynamicKeywordAddress -CimSession $CimSession -ErrorAction Stop
+        } else {
+            foreach ($item in $stale) {
+                Remove-NetFirewallDynamicKeywordAddress -Id ([string]$item.Id) -ErrorAction Stop
+            }
         }
     }
 }
 
-
-function Add-DynamicShard {
+function Add-DynamicKeywordShard {
     param(
         [Parameter(Mandatory)][string[]]$Indicators,
-        [Parameter(Mandatory)][string]$Group,
-        [Parameter(Mandatory)][string]$Generation,
         [Parameter(Mandatory)][string]$Transaction,
-        [Parameter(Mandatory)][int]$ShardIndex
+        [Parameter(Mandatory)][int]$ShardIndex,
+        [Parameter(Mandatory)][object]$CimSession
     )
     $id = '{' + [Guid]::NewGuid().ToString() + '}'
-    try {
-        $keyword = "$keywordPrefix$Transaction-$ShardIndex"
-        $addresses = [string]::Join(',',@($Indicators))
-        New-NetFirewallDynamicKeywordAddress -Id $id -Keyword $keyword -Addresses $addresses -AutoResolve $false -ErrorAction Stop | Out-Null
-        $ruleBase = "VGT-GeDefense-TI-$Transaction-$ShardIndex"
-        New-NetFirewallRule -Name "$ruleBase-OUT" -DisplayName "VGT TI OUT $($Generation.Substring(0,12))/$ShardIndex" -Group $Group -Direction Outbound -Action Block -RemoteDynamicKeywordAddresses $id -Protocol Any -ErrorAction Stop | Out-Null
-        New-NetFirewallRule -Name "$ruleBase-IN" -DisplayName "VGT TI IN $($Generation.Substring(0,12))/$ShardIndex" -Group $Group -Direction Inbound -Action Block -RemoteDynamicKeywordAddresses $id -Protocol Any -ErrorAction Stop | Out-Null
-        return $id
-    } catch {
-        Remove-NetFirewallDynamicKeywordAddress -Id $id -ErrorAction SilentlyContinue
-        throw
-    }
+    $keyword = "$keywordPrefix$Transaction-$ShardIndex"
+    $addresses = [string]::Join(',',@($Indicators))
+    New-NetFirewallDynamicKeywordAddress -CimSession $CimSession -Id $id -Keyword $keyword -Addresses $addresses -AutoResolve $false -ErrorAction Stop | Out-Null
+    return $id
 }
 
 function Commit-DynamicKeywordGeneration {
@@ -192,12 +229,14 @@ function Commit-DynamicKeywordGeneration {
     $shardIndex = 0
     $committed = $false
     $cleanupPending = $false
+    $maxKeywordsPerRule = 64
+    $cimSession = New-CimSession
 
     try {
         foreach ($indicator in $Indicators) {
             $additional = $indicator.Length + $(if ($shard.Count -gt 0) { 1 } else { 0 })
             if ($shard.Count -ge $dynamicShardIndicators -or ($characters + $additional) -gt $dynamicShardCharacters) {
-                $id = Add-DynamicShard -Indicators $shard.ToArray() -Group $group -Generation $Generation -Transaction $transaction -ShardIndex $shardIndex
+                $id = Add-DynamicKeywordShard -Indicators $shard.ToArray() -Transaction $transaction -ShardIndex $shardIndex -CimSession $cimSession
                 [void]$ids.Add($id)
                 $shardIndex++
                 $shard.Clear()
@@ -207,33 +246,52 @@ function Commit-DynamicKeywordGeneration {
             $characters += $additional
         }
         if ($shard.Count -gt 0) {
-            $id = Add-DynamicShard -Indicators $shard.ToArray() -Group $group -Generation $Generation -Transaction $transaction -ShardIndex $shardIndex
+            $id = Add-DynamicKeywordShard -Indicators $shard.ToArray() -Transaction $transaction -ShardIndex $shardIndex -CimSession $cimSession
             [void]$ids.Add($id)
             $shardIndex++
         }
         if ($ids.Count -lt 1) { throw [InvalidOperationException]::new('Dynamic keyword staging produced no shards.') }
-        $rules = @(Get-NetFirewallRule -Group $group -ErrorAction Stop)
-        if ($rules.Count -ne ($ids.Count * 2) -or @($rules | Where-Object Enabled -ne 'True').Count -ne 0) {
+
+        $rulePairs = 0
+        for ($offset = 0; $offset -lt $ids.Count; $offset += $maxKeywordsPerRule) {
+            $last = [Math]::Min($offset + $maxKeywordsPerRule - 1, $ids.Count - 1)
+            $idChunk = [string[]]@($ids.GetRange($offset, ($last - $offset + 1)))
+            $ruleBase = "VGT-GeDefense-TI-$transaction-$rulePairs"
+            New-NetFirewallRule -CimSession $cimSession -Name "$ruleBase-OUT" -DisplayName "VGT TI OUT $($Generation.Substring(0,12))/$rulePairs" -Group $group -Direction Outbound -Action Block -RemoteDynamicKeywordAddresses $idChunk -Protocol Any -ErrorAction Stop | Out-Null
+            New-NetFirewallRule -CimSession $cimSession -Name "$ruleBase-IN" -DisplayName "VGT TI IN $($Generation.Substring(0,12))/$rulePairs" -Group $group -Direction Inbound -Action Block -RemoteDynamicKeywordAddresses $idChunk -Protocol Any -ErrorAction Stop | Out-Null
+            $rulePairs++
+        }
+
+        $rules = @(Get-NetFirewallRule -CimSession $cimSession -Group $group -ErrorAction Stop)
+        if ($rules.Count -ne ($rulePairs * 2) -or @($rules | Where-Object Enabled -ne 'True').Count -ne 0) {
             throw [InvalidOperationException]::new('Dynamic keyword firewall verification failed.')
         }
+        $presentIds = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($item in @(Get-NetFirewallDynamicKeywordAddress -CimSession $cimSession -All -ErrorAction Stop)) {
+            [void]$presentIds.Add([string]$item.Id)
+        }
         foreach ($id in $ids) {
-            if (-not (Get-NetFirewallDynamicKeywordAddress -Id $id -ErrorAction Stop)) {
+            if (-not $presentIds.Contains($id)) {
                 throw [InvalidOperationException]::new('Dynamic keyword address verification failed.')
             }
         }
         $committed = $true
         $rulesCleaned = $true
-        try { Remove-OldRuleGenerations -KeepGroup $group } catch { $cleanupPending = $true; $rulesCleaned = $false }
+        try { Remove-OldRuleGenerations -KeepGroup $group -CimSession $cimSession } catch { $cleanupPending = $true; $rulesCleaned = $false }
         if ($rulesCleaned) {
-            try { Remove-UnreferencedVgtDynamicObjects -KeepIds $ids } catch { $cleanupPending = $true }
+            try { Remove-UnreferencedVgtDynamicObjects -KeepIds $ids -CimSession $cimSession } catch { $cleanupPending = $true }
         }
         return [pscustomobject]@{ Rules=$rules.Count; Shards=$ids.Count; Mode='DYNAMIC_KEYWORD'; CleanupPending=$cleanupPending; Group=$group }
     } catch {
         if (-not $committed) {
-            Remove-StagingRules -Group $group
-            Remove-DynamicObjects -Ids $ids
+            Remove-StagingRules -Group $group -CimSession $cimSession
+            Remove-DynamicObjects -Ids $ids -CimSession $cimSession
         }
         throw
+    } finally {
+        if ($null -ne $cimSession) {
+            $cimSession.Dispose()
+        }
     }
 }
 
@@ -312,9 +370,9 @@ try {
     })
     exit 0
 } catch [Security.SecurityException] {
-    Write-Error "Threat intelligence firewall transaction was rejected: $($_.Exception.Message)"
+    [Console]::Error.WriteLine("Threat intelligence firewall transaction was rejected: $($_.Exception.Message)")
     exit 10
 } catch {
-    Write-Error "Threat intelligence firewall transaction failed: $($_.Exception.Message)"
+    [Console]::Error.WriteLine("Threat intelligence firewall transaction failed: $($_.Exception.Message)")
     exit 20
 }

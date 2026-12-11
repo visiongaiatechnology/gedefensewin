@@ -12,6 +12,7 @@ import (
 type styxEnforceConfig struct {
 	BlockPrefixes  []netip.Prefix
 	PermitAppPaths []string
+	BlockAppPaths  []string
 }
 
 type styxEnforceState struct {
@@ -40,3 +41,5 @@ func (unsupportedStyxEnforcer) Sync(context.Context, styxEnforceConfig) (styxEnf
 func (unsupportedStyxEnforcer) Close() error { return nil }
 
 func (unsupportedStyxEnforcer) State() styxEnforceState { return styxEnforceState{} }
+
+func isStyxSignedTrustedBinary(string) bool { return false }

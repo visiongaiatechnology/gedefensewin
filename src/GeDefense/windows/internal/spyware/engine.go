@@ -21,6 +21,10 @@ type Settings struct {
 	LSASS                 bool
 	CapabilityAllowed     func(path string) bool
 	VerifyDriverSignature func(path string) error
+	// VerifyDriverDetailed optionally returns a finer signature classification
+	// ("embedded", "catalog", "unsigned", "invalid", "unverified") before
+	// falling back to VerifyDriverSignature.
+	VerifyDriverDetailed func(path string) (string, error)
 	// OnFindingRecorded is an optional active-response adapter evaluated right
 	// before a finding is stored and written to the ledger. Returning a non-empty
 	// response replaces finding.Response only when enforcement actually ran.
@@ -78,7 +82,9 @@ func (e *Engine) HandleDriverService(service DriverService, posture SecurityPost
 	if !e.Enabled(SourceBYOVD) {
 		return nil
 	}
-	service.Signature = e.driverSignatureStatus(service.ImagePath)
+	if !strings.EqualFold(strings.TrimSpace(service.Signature), "not_present") {
+		service.Signature = e.driverSignatureStatus(service.ImagePath)
+	}
 	return e.record(ClassifyDriverService(service, posture, e.now()))
 }
 
@@ -95,9 +101,18 @@ func (e *Engine) driverSignatureStatus(path string) string {
 		return entry.status
 	}
 	verifier := e.settings.VerifyDriverSignature
+	detailedVerifier := e.settings.VerifyDriverDetailed
 	e.mu.Unlock()
 	status := "unverified"
-	if verifier != nil {
+	if detailedVerifier != nil {
+		if sigKind, err := detailedVerifier(path); err == nil && sigKind != "" {
+			status = sigKind
+		} else if sigKind != "" {
+			status = sigKind
+		} else {
+			status = "invalid"
+		}
+	} else if verifier != nil {
 		if err := verifier(path); err == nil {
 			status = "valid"
 		} else {

@@ -32,8 +32,9 @@ func filetimeToUTC(ft int64) time.Time {
 }
 
 // classifyETWEvent assigns a normalized provider name and event kind without
-// trusting dynamic payload strings.
-func classifyETWEvent(provider syscall.GUID, id uint16, opcode uint8) (providerName, kind string) {
+// trusting dynamic payload strings. Threat-Intelligence classification is
+// derived exclusively from the live keyword bitmask.
+func classifyETWEvent(provider syscall.GUID, id uint16, opcode uint8, keyword uint64) (providerName, kind string) {
 	switch provider {
 	case GUIDKernelProcess:
 		providerName = "Kernel-Process"
@@ -69,6 +70,12 @@ func classifyETWEvent(provider syscall.GUID, id uint16, opcode uint8) (providerN
 		default:
 			return providerName, fmt.Sprintf("Event-%d", id)
 		}
+	case GUIDThreatIntelligence:
+		providerName = "Threat-Intelligence"
+		if tiKind, known := ClassifyThreatIntelligenceKeyword(keyword); known {
+			return providerName, tiKind
+		}
+		return providerName, ThreatIntelligenceKindUnknown
 	default:
 		return formatGUID(provider), fmt.Sprintf("Event-%d-Op%d", id, opcode)
 	}
@@ -87,13 +94,19 @@ func parseEventRecord(rec *eventRecord, resolveProperties bool) (ETWEvent, error
 	if rec == nil {
 		return ETWEvent{}, errors.New("winapi etw: event record is nil")
 	}
-	provName, kind := classifyETWEvent(rec.EventHeader.ProviderId, rec.EventHeader.EventDescriptor.Id, rec.EventHeader.EventDescriptor.Opcode)
+	provName, kind := classifyETWEvent(
+		rec.EventHeader.ProviderId,
+		rec.EventHeader.EventDescriptor.Id,
+		rec.EventHeader.EventDescriptor.Opcode,
+		rec.EventHeader.EventDescriptor.Keyword,
+	)
 	ev := ETWEvent{
 		ProviderGUID: rec.EventHeader.ProviderId,
 		ProviderName: provName,
 		Kind:         kind,
 		EventID:      rec.EventHeader.EventDescriptor.Id,
 		Opcode:       rec.EventHeader.EventDescriptor.Opcode,
+		Keyword:      rec.EventHeader.EventDescriptor.Keyword,
 		PID:          rec.EventHeader.ProcessId,
 		TID:          rec.EventHeader.ThreadId,
 		TimestampUTC: filetimeToUTC(rec.EventHeader.TimeStamp),

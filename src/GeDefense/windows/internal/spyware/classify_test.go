@@ -56,6 +56,11 @@ func TestClassifyDriverService(t *testing.T) {
 		{"unsigned outside drivers", DriverService{Name: "Evil", ImagePath: `C:\Users\Public\evil.sys`, Type: 1, Signature: "NotSigned"}, true, SeverityHigh},
 		{"unsigned inside drivers", DriverService{Name: "ThirdParty", ImagePath: `C:\Windows\System32\drivers\third.sys`, Type: 1, Signature: "NotSigned"}, true, SeverityMedium},
 		{"signed driver", DriverService{Name: "Good", ImagePath: `C:\Windows\System32\drivers\good.sys`, Type: 1, Signature: "signed"}, false, ""},
+		{"embedded driver", DriverService{Name: "Embedded", ImagePath: `C:\Windows\System32\drivers\vhdparser.sys`, Type: 1, Signature: "embedded"}, false, ""},
+		{"catalog driver", DriverService{Name: "Catalog", ImagePath: `C:\Windows\System32\drivers\ntfs.sys`, Type: 1, Signature: "catalog"}, false, ""},
+		{"orphaned missing registry driver", DriverService{Name: "travis", ImagePath: `C:\Program Files\NordVPN\travis.sys`, Type: 1, Signature: "not_present"}, false, ""},
+		{"ram driver deleted from disk still flags", DriverService{Name: "ghost(ram)", ImagePath: `C:\Temp\ghost.sys`, Type: 1, Signature: "not_present"}, true, SeverityHigh},
+		{"known vulnerable missing driver still flags", DriverService{Name: "RTCore64", ImagePath: `C:\Temp\RTCore64.sys`, Type: 1, Signature: "not_present"}, true, SeverityCritical},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -87,7 +92,12 @@ func TestClassifyPersistence(t *testing.T) {
 		{"IFEO attacker debugger", PersistenceObservation{Kind: PersistenceIFEO, KeyPath: "HKLM\\IFEO\\x", ValueName: "Debugger", ValueData: `C:\Users\Public\dbg.exe`}, true, SeverityCritical},
 		{"AppCertDlls user path", PersistenceObservation{Kind: PersistenceAppCertDLLs, KeyPath: "HKLM\\AppCertDlls", ValueData: `C:\Users\Public\a.dll`}, true, SeverityCritical},
 		{"LSA known system package", PersistenceObservation{Kind: PersistenceLSAPackages, KeyPath: "HKLM\\Lsa", ValueName: "Security Packages", ValueData: `C:\Windows\System32\kerberos.dll`}, false, ""},
+		{"LSA bare quoted empty placeholder", PersistenceObservation{Kind: PersistenceLSAPackages, KeyPath: "HKLM\\Lsa", ValueName: "Security Packages", ValueData: `""`}, false, ""},
+		{"LSA bare known notification package", PersistenceObservation{Kind: PersistenceLSAPackages, KeyPath: "HKLM\\Lsa", ValueName: "Notification Packages", ValueData: "scecli"}, false, ""},
+		{"LSA bare unknown package", PersistenceObservation{Kind: PersistenceLSAPackages, KeyPath: "HKLM\\Lsa", ValueName: "Notification Packages", ValueData: "evilpkg"}, true, SeverityHigh},
 		{"LSA unknown package", PersistenceObservation{Kind: PersistenceLSAPackages, KeyPath: "HKLM\\Lsa", ValueName: "Security Packages", ValueData: `C:\Users\Public\cred.dll`}, true, SeverityHigh},
+		{"Print Monitor resolved System32", PersistenceObservation{Kind: PersistencePrintMonitor, KeyPath: "HKLM\\Print\\Monitors\\APMon", ValueData: `C:\Windows\System32\APMon.dll`}, false, ""},
+		{"Print Monitor user path", PersistenceObservation{Kind: PersistencePrintMonitor, KeyPath: "HKLM\\Print\\Monitors\\Evil", ValueData: `C:\Users\Public\evilmon.dll`}, true, SeverityHigh},
 		{"COM hijack user path", PersistenceObservation{Kind: PersistenceCOMHijack, KeyPath: "HKLM\\CLSID\\{x}", ValueData: `C:\Users\Public\evil.dll`}, true, SeverityHigh},
 		{"BITS powershell", PersistenceObservation{Kind: PersistenceBITSCallback, KeyPath: "BITS", ValueData: `powershell.exe -enc AAAA`}, true, SeverityHigh},
 		{"BITS benign", PersistenceObservation{Kind: PersistenceBITSCallback, KeyPath: "BITS", ValueData: `C:\Program Files\App\notify.exe`}, false, ""},
@@ -175,5 +185,26 @@ func TestEngineRespectsDisabledSensors(t *testing.T) {
 	}
 	if engine.HandleDriverService(DriverService{Name: "RTCore64", ImagePath: `C:\Windows\System32\drivers\RTCore64.sys`, Type: 1}, SecurityPosture{}) != nil {
 		t.Fatal("disabled engine must not classify drivers")
+	}
+}
+
+func TestEngineHandleDriverServicePreservesNotPresent(t *testing.T) {
+	verifierCalled := false
+	engine := New(Settings{
+		Enabled: true,
+		BYOVD:   true,
+		VerifyDriverDetailed: func(path string) (string, error) {
+			verifierCalled = true
+			return "unverified", nil
+		},
+	}, nil)
+	if f := engine.HandleDriverService(DriverService{Name: "travis", ImagePath: `C:\Program Files\NordVPN\travis.sys`, Type: 1, Signature: "not_present"}, SecurityPosture{}); f != nil {
+		t.Fatalf("orphaned missing registry driver must not record finding, got %+v", f)
+	}
+	if verifierCalled {
+		t.Fatal("verifier must not override pre-verified not_present status")
+	}
+	if f := engine.HandleDriverService(DriverService{Name: "CodeIntegrity-ETW-3077", ImagePath: `C:\Temp\unsigned_byovd.sys`, Type: 1, Signature: "invalid"}, SecurityPosture{VulnerableDriverBlocklistEnabled: true, HVCIEnabled: true}); f == nil || f.Severity != SeverityHigh {
+		t.Fatalf("expected HIGH finding for CodeIntegrity ETW invalid driver, got %+v", f)
 	}
 }

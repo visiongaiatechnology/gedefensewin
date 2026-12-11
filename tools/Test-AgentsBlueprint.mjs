@@ -19,7 +19,7 @@ test('sanitizeAgentLines strips control chars, backticks, duplicates and caps le
   assert.deepEqual(out, ['C:\\Users\\Dev\\Projectsrm -rf', 'D:\\Workspaces\\Go Bin']);
 });
 
-test('buildWindowsAgentsMarkdown generates tailored Windows 6.1.0 blueprint without external AI APIs', () => {
+test('buildWindowsAgentsMarkdown generates tailored Windows 6.3.0 blueprint without external AI APIs', () => {
   const md = buildWindowsAgentsMarkdown({
     profile: 'developer',
     profileLabel: 'ENTWICKLER / BUILD',
@@ -38,7 +38,7 @@ test('buildWindowsAgentsMarkdown generates tailored Windows 6.1.0 blueprint with
     },
   });
 
-  assert.match(md, /GeDefense Windows 6\.1\.0/);
+  assert.match(md, /GeDefense Windows 6\.3\.0/);
   assert.match(md, /Zero Remote AI API/);
   assert.match(md, /http:\/\/127\.0\.0\.1:17831/);
   assert.match(md, /C:\\Dev\\RepoA/);
@@ -65,9 +65,9 @@ test('buildWindowsAgentsMarkdown warns before Isolation RDP/USB lockouts on serv
 });
 
 test('buildAgentStarterPrompt avoids hardcoded secrets and stays local-only', () => {
-  const prompt = buildAgentStarterPrompt({profile: 'business', profileTitle: 'UNTERNEHMEN / BÜRO', version: '6.1.0'});
+  const prompt = buildAgentStarterPrompt({profile: 'business', profileTitle: 'UNTERNEHMEN / BÜRO', version: '6.3.0'});
   assert.match(prompt, /AGENTS\.md/);
-  assert.match(prompt, /6\.1\.0/);
+  assert.match(prompt, /6\.3\.0/);
   assert.match(prompt, /http:\/\/127\.0\.0\.1:17831/);
   assert.doesNotMatch(prompt, /dashboard\.token=[A-Za-z0-9]/);
 });

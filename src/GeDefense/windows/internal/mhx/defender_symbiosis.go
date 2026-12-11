@@ -124,6 +124,14 @@ func (e *Engine) ReconcileDefenderSymbiosis(ctx context.Context, force bool, tri
 		_ = e.ledger.Append("defender.tamper_heal", trigger, "failed: "+trimSentinelText(err.Error()))
 		return err
 	}
+	if verified.Mode != mode || !verified.DefenderRealtime || !verified.ProcessTelemetry ||
+		(mode == "sovereign" && !verified.NetworkDefaultDeny) {
+		_ = e.ledger.Append("defender.tamper_heal", trigger, "verification-failed")
+		return errors.New("defender symbiosis protection verification failed")
+	}
+	// The signed transaction just re-proved the complete protection state, so the
+	// native reconciliation may trust it until the next Defender config event.
+	e.recordProtectionVerification(mode)
 	e.defenderMu.Lock()
 	e.defenderCacheAt = time.Time{}
 	e.defenderMu.Unlock()
@@ -301,6 +309,7 @@ func (e *Engine) applyDefenderSymbiosis(event defenderEvent, severity Severity, 
 	// 2. Tamper / Disable events (5001, 5010, 5012, 5007) -> invalidate cache
 	// and reconcile signed baseline in Guarded/Sovereign mode.
 	if event.EventID == 5001 || event.EventID == 5010 || event.EventID == 5012 || event.EventID == 5007 {
+		e.recordDefenderConfigEvent(timestamp)
 		e.defenderMu.Lock()
 		e.defenderCacheAt = time.Time{}
 		e.defenderMu.Unlock()

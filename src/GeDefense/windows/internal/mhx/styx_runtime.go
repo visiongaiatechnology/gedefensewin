@@ -421,38 +421,94 @@ func styxEntryMatchesList(entries []string, incident StyxIncident) bool {
 }
 
 func (e *Engine) buildStyxWFPConfig() styxEnforceConfig {
-	prefixes := e.collectEnforceBlockPrefixes()
+	prefixes, blockApps := e.collectEnforceBlockTargets()
 	e.mu.RLock()
 	whitelist := append([]string(nil), e.styxWhitelist...)
+	store := e.sentinelStore
 	e.mu.RUnlock()
-	permitPaths := make([]string, 0, len(whitelist))
-	for _, entry := range whitelist {
-		if !filepath.IsAbs(entry) {
-			continue
+
+	seenPermit := make(map[string]struct{}, 32)
+	permitPaths := make([]string, 0, len(whitelist)+16)
+	addPermit := func(candidate string) {
+		if len(permitPaths) >= 64 || !filepath.IsAbs(candidate) {
+			return
 		}
-		info, err := os.Stat(entry)
+		clean := filepath.Clean(candidate)
+		key := strings.ToLower(clean)
+		if _, dup := seenPermit[key]; dup {
+			return
+		}
+		info, err := os.Stat(clean)
 		if err != nil || info.IsDir() {
-			continue
+			return
 		}
-		permitPaths = append(permitPaths, filepath.Clean(entry))
-		if len(permitPaths) >= 64 {
-			break
+		seenPermit[key] = struct{}{}
+		permitPaths = append(permitPaths, clean)
+	}
+	for _, entry := range whitelist {
+		addPermit(entry)
+	}
+	if store != nil {
+		for _, allowed := range store.AllowedAbsPaths() {
+			addPermit(allowed)
 		}
 	}
 	return styxEnforceConfig{
 		BlockPrefixes:  prefixes,
 		PermitAppPaths: permitPaths,
+		BlockAppPaths:  blockApps,
 	}
+}
+
+func hasStyxExfilEvidence(inc StyxIncident) bool {
+	if inc.PCRExfil || inc.CanaryCorrelated || inc.EventType == StyxBeaconEventAsymmetry {
+		return true
+	}
+	for _, rule := range inc.RuleIDs {
+		if rule == StyxBeaconRuleAsymmetry {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *Engine) isStyxTrustedExecutable(inc StyxIncident) (string, string, bool) {
+	if isStyxSelfIncident(inc) {
+		return "whitelisted", "GeDefense Eigenschutz; keine WFP-Sperre", true
+	}
+	if e != nil && e.IsPathAllowlisted(inc.ProcessPath) {
+		return "whitelisted", "freigegeben durch Sentinel/StyX-Allowlist; keine WFP-Sperre", true
+	}
+	if inc.ProcessPath != "" && !hasStyxExfilEvidence(inc) && isStyxSignedTrustedBinary(inc.ProcessPath) {
+		return "signed-observe", "gültig signierte Anwendung (Authenticode/Katalog): nur beobachtet, keine globale WFP-IP-Sperre", true
+	}
+	return "", "", false
+}
+
+func styxExistingFilePath(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || !filepath.IsAbs(trimmed) {
+		return "", false
+	}
+	clean := filepath.Clean(trimmed)
+	info, err := os.Stat(clean)
+	if err != nil || info.IsDir() {
+		return "", false
+	}
+	return clean, true
 }
 
 func (e *Engine) StyxBlockedTargets() []string {
 	if e == nil || e.styx == nil || !e.styx.Settings().IsEnforcing() {
 		return []string{}
 	}
-	prefixes := e.collectEnforceBlockPrefixes()
-	out := make([]string, 0, len(prefixes))
+	prefixes, blockApps := e.collectEnforceBlockTargets()
+	out := make([]string, 0, len(prefixes)+len(blockApps))
 	for _, p := range prefixes {
 		out = append(out, p.String())
+	}
+	for _, appPath := range blockApps {
+		out = append(out, appPath)
 	}
 	return out
 }
@@ -474,24 +530,49 @@ func (e *Engine) enforceStyxIncident(ctx context.Context, incident *StyxIncident
 		incident.Outcome = "freigegeben durch StyX-Whitelist; keine WFP-Sperre"
 		return
 	}
-	prefix, ok := styxIncidentBlockPrefix(*incident)
-	if !ok {
+	if action, outcome, trusted := e.isStyxTrustedExecutable(*incident); trusted {
+		if action == "whitelisted" {
+			incident.Whitelisted = true
+		}
+		incident.Action = action
+		incident.Outcome = outcome
 		return
 	}
 	if incident.Decision != StyxDecisionContain && incident.Score < 200 {
 		return
 	}
 
-	cfg := e.buildStyxWFPConfig()
-	already := false
-	for _, existing := range cfg.BlockPrefixes {
-		if existing == prefix {
-			already = true
-			break
-		}
+	appPath, hasDiskApp := styxExistingFilePath(incident.ProcessPath)
+	prefix, hasPrefix := styxIncidentBlockPrefix(*incident)
+	if !hasDiskApp && !hasPrefix {
+		return
 	}
-	if !already && len(cfg.BlockPrefixes) < maximumStyxWFPBlocks {
-		cfg.BlockPrefixes = append(cfg.BlockPrefixes, prefix)
+
+	cfg := e.buildStyxWFPConfig()
+	if hasDiskApp && !hasStyxExfilEvidence(*incident) {
+		// Isolate only the untrusted executable itself rather than blocking shared
+		// cloud/CDN IPs system-wide across Chrome, Edge, or IDEs.
+		alreadyApp := false
+		for _, existing := range cfg.BlockAppPaths {
+			if strings.EqualFold(existing, appPath) {
+				alreadyApp = true
+				break
+			}
+		}
+		if !alreadyApp && len(cfg.BlockAppPaths) < maximumStyxWFPBlocks {
+			cfg.BlockAppPaths = append(cfg.BlockAppPaths, appPath)
+		}
+	} else if hasPrefix {
+		already := false
+		for _, existing := range cfg.BlockPrefixes {
+			if existing == prefix {
+				already = true
+				break
+			}
+		}
+		if !already && len(cfg.BlockPrefixes) < maximumStyxWFPBlocks {
+			cfg.BlockPrefixes = append(cfg.BlockPrefixes, prefix)
+		}
 	}
 
 	e.styxEnforceMu.Lock()
@@ -506,37 +587,63 @@ func (e *Engine) enforceStyxIncident(ctx context.Context, incident *StyxIncident
 		incident.Outcome = truncate("kernel WFP enforcement failed: "+err.Error(), 240)
 		return
 	}
+	if hasDiskApp && !hasStyxExfilEvidence(*incident) {
+		incident.Action = "wfp-app-blocked"
+		incident.Outcome = "blocked unsigned executable in kernel WFP (GeDefense-V6-Sovereign-WFP App-Isolation)"
+		return
+	}
 	incident.Action = "wfp-blocked"
 	incident.Outcome = "blocked outgoing beacon target in kernel WFP (GeDefense-V6-Sovereign-WFP)"
 }
 
 func (e *Engine) collectEnforceBlockPrefixes() []netip.Prefix {
+	prefixes, _ := e.collectEnforceBlockTargets()
+	return prefixes
+}
+
+func (e *Engine) collectEnforceBlockTargets() ([]netip.Prefix, []string) {
 	e.mu.RLock()
 	incidents := append([]StyxIncident(nil), e.styxIncidents...)
 	whitelist := append([]string(nil), e.styxWhitelist...)
 	e.mu.RUnlock()
 
-	seen := make(map[netip.Prefix]struct{}, 16)
+	seenPrefix := make(map[netip.Prefix]struct{}, 16)
 	prefixes := make([]netip.Prefix, 0, 16)
-	for index := len(incidents) - 1; index >= 0 && len(prefixes) < maximumStyxWFPBlocks; index-- {
+	seenApp := make(map[string]struct{}, 16)
+	blockApps := make([]string, 0, 16)
+
+	for index := len(incidents) - 1; index >= 0; index-- {
 		inc := incidents[index]
-		if inc.Whitelisted || styxEntryMatchesList(whitelist, inc) || isStyxSelfIncident(inc) {
+		if inc.Whitelisted || styxEntryMatchesList(whitelist, inc) {
 			continue
 		}
-		if inc.Decision != StyxDecisionContain && inc.Action != "wfp-blocked" {
+		if _, _, trusted := e.isStyxTrustedExecutable(inc); trusted {
+			continue
+		}
+		if inc.Decision != StyxDecisionContain && inc.Action != "wfp-blocked" && inc.Action != "wfp-app-blocked" {
+			continue
+		}
+		if appPath, hasDiskApp := styxExistingFilePath(inc.ProcessPath); hasDiskApp && !hasStyxExfilEvidence(inc) {
+			appKey := strings.ToLower(appPath)
+			if _, dup := seenApp[appKey]; !dup && len(blockApps) < maximumStyxWFPBlocks {
+				seenApp[appKey] = struct{}{}
+				blockApps = append(blockApps, appPath)
+			}
 			continue
 		}
 		prefix, ok := styxIncidentBlockPrefix(inc)
 		if !ok {
 			continue
 		}
-		if _, dup := seen[prefix]; dup {
+		if _, dup := seenPrefix[prefix]; dup {
 			continue
 		}
-		seen[prefix] = struct{}{}
-		prefixes = append(prefixes, prefix)
+		if len(prefixes) < maximumStyxWFPBlocks {
+			seenPrefix[prefix] = struct{}{}
+			prefixes = append(prefixes, prefix)
+		}
 	}
-	return prefixes
+	return prefixes, blockApps
 }
 
 func styxIncidentBlockPrefix(incident StyxIncident) (netip.Prefix, bool) {

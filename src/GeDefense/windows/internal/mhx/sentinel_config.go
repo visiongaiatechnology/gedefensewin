@@ -939,6 +939,43 @@ func trimSentinelText(value string) string {
 	return value
 }
 
+// AllowedAbsPaths returns canonical, non-wildcard absolute executable paths from
+// enabled Sentinel SystemApps and pinned Whitelist entries.
+func (s *SentinelStore) AllowedAbsPaths() []string {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	seen := make(map[string]struct{}, 16)
+	var out []string
+	add := func(raw string) {
+		p := strings.TrimSpace(raw)
+		if p == "" || strings.Contains(p, "*") || !filepath.IsAbs(p) {
+			return
+		}
+		clean := filepath.Clean(p)
+		key := strings.ToLower(clean)
+		if _, dup := seen[key]; dup {
+			return
+		}
+		seen[key] = struct{}{}
+		out = append(out, clean)
+	}
+	for _, app := range s.config.SystemApps {
+		if app.Enabled {
+			add(app.Path)
+		}
+	}
+	for _, entry := range s.config.Whitelist {
+		if entry.Enabled {
+			add(entry.PathPattern)
+		}
+	}
+	return out
+}
+
 func isKnownSignatureID(sigID string) bool {
 	for _, sig := range killerdomSignatures {
 		if sig.ID == sigID {

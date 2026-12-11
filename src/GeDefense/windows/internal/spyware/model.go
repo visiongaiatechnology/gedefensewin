@@ -58,17 +58,18 @@ type Finding struct {
 
 // Status is the honest engine state for the control plane.
 type Status struct {
-	Enabled          bool      `json:"enabled"`
-	Mode             string    `json:"mode,omitempty"`
-	ActiveEnforced   bool      `json:"activeEnforced"`
-	BYOVDWatched     bool      `json:"byovdWatched"`
-	CapabilityWatch  bool      `json:"capabilityWatch"`
-	PersistenceWatch bool      `json:"persistenceWatch"`
-	LSASSWatch       bool      `json:"lsassWatch"`
-	Degraded         bool      `json:"degraded"`
-	LastError        string    `json:"lastError,omitempty"`
-	LastScanUTC      time.Time `json:"lastScanUtc"`
-	Findings         int       `json:"findings"`
+	Enabled            bool      `json:"enabled"`
+	Mode               string    `json:"mode,omitempty"`
+	ActiveEnforced     bool      `json:"activeEnforced"`
+	ActiveEnforceReady bool      `json:"activeEnforceReady"`
+	BYOVDWatched       bool      `json:"byovdWatched"`
+	CapabilityWatch    bool      `json:"capabilityWatch"`
+	PersistenceWatch   bool      `json:"persistenceWatch"`
+	LSASSWatch         bool      `json:"lsassWatch"`
+	Degraded           bool      `json:"degraded"`
+	LastError          string    `json:"lastError,omitempty"`
+	LastScanUTC        time.Time `json:"lastScanUtc"`
+	Findings           int       `json:"findings"`
 }
 
 // Ledger is the evidence sink. It is an interface so the engine cannot depend

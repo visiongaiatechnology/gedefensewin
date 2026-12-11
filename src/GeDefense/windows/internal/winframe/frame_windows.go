@@ -168,5 +168,6 @@ func ConfigureDWM(hwnd winapi.Handle) error {
 	m := margins{}
 	result, _, _ := procDwmExtendFrameIntoClientArea.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&m)))
 	failures = append(failures, winapi.CheckHRESULT("DwmExtendFrameIntoClientArea", result))
+	_ = winapi.ProtectWindowFromCapture(uintptr(hwnd))
 	return errors.Join(failures...)
 }

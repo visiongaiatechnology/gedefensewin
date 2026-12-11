@@ -82,7 +82,14 @@ func ClassifyDriverService(service DriverService, posture SecurityPosture, obser
 	base := strings.ToLower(filepath.Base(strings.TrimSpace(service.ImagePath)))
 	nameReason, knownVulnerable := knownVulnerableDrivers[base]
 	signature := strings.ToLower(strings.TrimSpace(service.Signature))
-	signed := signature == "signed" || signature == "microsoft" || signature == "valid"
+	ramResident := strings.HasSuffix(strings.ToLower(strings.TrimSpace(service.Name)), "(ram)")
+	// Uninstalled/orphaned driver services whose backing binary does not exist on
+	// disk cannot execute in kernel space unless already resident in memory or
+	// matching a known-vulnerable BYOVD driver name.
+	if signature == "not_present" && !knownVulnerable && !ramResident {
+		return nil
+	}
+	signed := signature == "signed" || signature == "microsoft" || signature == "valid" || signature == "catalog" || signature == "embedded"
 	unverified := signature == "" || signature == "unverified"
 	canonical := isCanonicalDriverPath(service.ImagePath)
 

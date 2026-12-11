@@ -90,16 +90,17 @@ type Analysis struct {
 type ProtectedNetworkPolicy = threatintel.ProtectedNetworkPolicy
 
 type ThreatEnforcementStatus struct {
-	State             string    `json:"state"`
-	DesiredGeneration string    `json:"desiredGenerationSha256,omitempty"`
-	ActiveGeneration  string    `json:"activeGenerationSha256,omitempty"`
-	Indicators        int       `json:"indicators"`
-	Rules             int       `json:"rules"`
-	Shards            int       `json:"shards"`
-	Mode              string    `json:"mode,omitempty"`
-	CleanupPending    bool      `json:"cleanupPending"`
-	VerifiedUTC       time.Time `json:"verifiedUtc,omitempty"`
-	Error             string    `json:"error,omitempty"`
+	State                string    `json:"state"`
+	DesiredGeneration    string    `json:"desiredGenerationSha256,omitempty"`
+	ActiveGeneration     string    `json:"activeGenerationSha256,omitempty"`
+	ProtectionGeneration string    `json:"protectionGenerationSha256,omitempty"`
+	Indicators           int       `json:"indicators"`
+	Rules                int       `json:"rules"`
+	Shards               int       `json:"shards"`
+	Mode                 string    `json:"mode,omitempty"`
+	CleanupPending       bool      `json:"cleanupPending"`
+	VerifiedUTC          time.Time `json:"verifiedUtc,omitempty"`
+	Error                string    `json:"error,omitempty"`
 }
 
 type KineticIncident struct {

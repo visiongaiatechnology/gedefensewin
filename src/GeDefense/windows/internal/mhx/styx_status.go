@@ -163,6 +163,8 @@ type StyxIncident struct {
 	Summary          string    `json:"summary"`
 	TxBytes          uint64    `json:"txBytes"`
 	RxBytes          uint64    `json:"rxBytes"`
+	PCR              float64   `json:"pcr,omitempty"`
+	PCRExfil         bool      `json:"pcrExfil,omitempty"`
 	IntervalSamples  int64     `json:"intervalSamples"`
 	CanaryCorrelated bool      `json:"canaryCorrelated"`
 	Whitelisted      bool      `json:"whitelisted,omitempty"`
@@ -213,6 +215,7 @@ func (e *StyxBeaconEngine) buildIncidentLocked(aggregate *FlowAggregate, now tim
 	if !e.rxObservation && slices.Contains(rules, StyxBeaconRuleAsymmetry) {
 		summary += " (rx telemetry unavailable; volume+canary correlation, no ratio claim)"
 	}
+	pcr, pcrExfil := EvaluatePhase2PCR(aggregate.TxBytes, aggregate.RxBytes, e.rxObservation && aggregate.RxObservationAvailable)
 	return StyxIncident{
 		ID:               fmt.Sprintf("INC-STYX-BEACON-%d-%d", now.UnixNano(), aggregate.LastScore),
 		TimestampUTC:     now,
@@ -234,6 +237,8 @@ func (e *StyxBeaconEngine) buildIncidentLocked(aggregate *FlowAggregate, now tim
 		Summary:          summary,
 		TxBytes:          aggregate.TxBytes,
 		RxBytes:          aggregate.RxBytes,
+		PCR:              pcr,
+		PCRExfil:         pcrExfil,
 		IntervalSamples:  aggregate.Samples,
 		CanaryCorrelated: canaryCorrelated,
 	}

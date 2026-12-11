@@ -85,13 +85,13 @@ type tcpEstatsDataRWv0 struct {
 	EnableCollection uint8
 }
 
-// tcpEstatsDataRODv0 mirrors TCP_ESTATS_DATA_ROD_v0. The explicit pad fields
-// reproduce the Windows ABI on 386 as well (MSVC aligns ULONG64 members to 8),
-// so the struct is 96 bytes on every Windows target, matching the SDK.
+// tcpEstatsDataRODv0 mirrors Windows SDK TCP_ESTATS_DATA_ROD_v0 (tcpestats.h):
+// DataBytesOut, DataSegsOut, DataBytesIn, DataSegsIn, SegsOut, SegsIn, ...
+// Note the alternating Out/In field pairs matching Windows 10/11 iphlpapi.
 type tcpEstatsDataRODv0 struct {
 	DataBytesOut      uint64
-	DataBytesIn       uint64
 	DataSegsOut       uint64
+	DataBytesIn       uint64
 	DataSegsIn        uint64
 	SegsOut           uint64
 	SegsIn            uint64
@@ -177,6 +177,7 @@ func TCPConnectionDataEstats(connection TCPConnection) (TCPConnDataStats, error)
 	if err != nil {
 		return TCPConnDataStats{}, err
 	}
+	var rw tcpEstatsDataRWv0
 	var rod tcpEstatsDataRODv0
 	if local.Is4() {
 		row, rowErr := tcpEstatsRow(connection, local, remote)
@@ -186,7 +187,9 @@ func TCPConnectionDataEstats(connection TCPConnection) (TCPConnDataStats, error)
 		result, _, callErr := procGetPerTcpConnectionEStats.Call(
 			uintptr(unsafe.Pointer(&row)),
 			uintptr(tcpConnectionEstatsData),
-			0, 0, 0,
+			uintptr(unsafe.Pointer(&rw)),
+			uintptr(TCPEstatsDataRWV0Version),
+			unsafe.Sizeof(rw),
 			0, 0, 0,
 			uintptr(unsafe.Pointer(&rod)),
 			uintptr(TCPEstatsDataRODV0Version),
@@ -194,6 +197,9 @@ func TCPConnectionDataEstats(connection TCPConnection) (TCPConnDataStats, error)
 		)
 		if callErr := tcpEstatsCallError("GetPerTcpConnectionEStats", result, callErr); callErr != nil {
 			return TCPConnDataStats{}, callErr
+		}
+		if rw.EnableCollection == 0 {
+			return TCPConnDataStats{}, errors.New("TCP_ESTATS data collection is inactive on connection")
 		}
 		return tcpConnDataStatsFromROD(rod), nil
 	}
@@ -204,7 +210,9 @@ func TCPConnectionDataEstats(connection TCPConnection) (TCPConnDataStats, error)
 	result, _, callErr := procGetPerTcp6ConnectionEStats.Call(
 		uintptr(unsafe.Pointer(&row)),
 		uintptr(tcpConnectionEstatsData),
-		0, 0, 0,
+		uintptr(unsafe.Pointer(&rw)),
+		uintptr(TCPEstatsDataRWV0Version),
+		unsafe.Sizeof(rw),
 		0, 0, 0,
 		uintptr(unsafe.Pointer(&rod)),
 		uintptr(TCPEstatsDataRODV0Version),
@@ -212,6 +220,9 @@ func TCPConnectionDataEstats(connection TCPConnection) (TCPConnDataStats, error)
 	)
 	if callErr := tcpEstatsCallError("GetPerTcp6ConnectionEStats", result, callErr); callErr != nil {
 		return TCPConnDataStats{}, callErr
+	}
+	if rw.EnableCollection == 0 {
+		return TCPConnDataStats{}, errors.New("TCP_ESTATS IPv6 data collection is inactive on connection")
 	}
 	return tcpConnDataStatsFromROD(rod), nil
 }

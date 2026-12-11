@@ -13,6 +13,7 @@ import (
 type styxEnforceConfig struct {
 	BlockPrefixes  []netip.Prefix
 	PermitAppPaths []string
+	BlockAppPaths  []string
 }
 
 type styxEnforceState struct {
@@ -40,6 +41,7 @@ func (e *winapiStyxEnforcer) Sync(ctx context.Context, cfg styxEnforceConfig) (s
 		DryRun:             false,
 		BlockMetadata:      true,
 		PermitAppPaths:     cfg.PermitAppPaths,
+		BlockAppPaths:      cfg.BlockAppPaths,
 		ExtraBlockPrefixes: cfg.BlockPrefixes,
 	})
 	return styxEnforceState{

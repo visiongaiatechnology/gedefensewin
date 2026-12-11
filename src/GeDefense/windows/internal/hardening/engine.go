@@ -62,6 +62,14 @@ type Result struct {
 	DefenderTelemetry *DefenderTelemetry `json:"DefenderTelemetry"`
 	// ApplyReport is present only for ApplyConfig operations.
 	ApplyReport *SettingsApplyReport `json:"ApplyReport,omitempty"`
+	// NativeAudit is true when the snapshot was produced by the in-process,
+	// read-only registry/SCM audit instead of the PowerShell engine.
+	NativeAudit bool `json:"NativeAudit,omitempty"`
+	// UnverifiedFields lists result fields that could not be measured
+	// authoritatively on this host. A field that is absent from this list was
+	// measured; presence of a field name means its value must not be read as a
+	// verified "false = disabled" statement.
+	UnverifiedFields []string `json:"UnverifiedFields,omitempty"`
 }
 
 type ComponentStatus struct {
@@ -75,6 +83,7 @@ type ComponentStatus struct {
 
 type Engine struct {
 	mu            sync.Mutex
+	auditMu       sync.Mutex
 	cacheMu       sync.RWMutex
 	script        string
 	operationRoot string
@@ -101,8 +110,32 @@ func New(script, operationRoot string, ledger *evidence.Ledger) (*Engine, error)
 	return &Engine{script: script, operationRoot: operationRoot, ledger: ledger}, nil
 }
 
+// Audit returns a native, read-only hardening snapshot. It never starts a child
+// process: the signed PowerShell engine is reserved for explicit operator
+// write actions (Enforce/Rollback/Component/ApplyConfig). Fields that could not
+// be measured are reported through Result.UnverifiedFields instead of being
+// silently synthesized.
 func (e *Engine) Audit(ctx context.Context) (Result, error) {
-	return e.execute(ctx, "Audit", "EnterpriseBalanced", "", "", "Audit:EnterpriseBalanced")
+	if ctx == nil {
+		return Result{}, errors.New("audit context required")
+	}
+	if err := ctx.Err(); err != nil {
+		return Result{}, fmt.Errorf("audit cancelled: %w", err)
+	}
+	e.auditMu.Lock()
+	defer e.auditMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return Result{}, fmt.Errorf("audit cancelled: %w", err)
+	}
+	result, err := nativeAudit(ctx)
+	if err != nil {
+		return Result{}, fmt.Errorf("native hardening audit unavailable: %w", err)
+	}
+	e.cacheMu.Lock()
+	e.cached = result
+	e.cachedAt = time.Now()
+	e.cacheMu.Unlock()
+	return result, nil
 }
 
 func (e *Engine) Posture(ctx context.Context) (Result, error) {
@@ -178,6 +211,12 @@ func isSupportedComponent(component string) bool {
 }
 
 func (e *Engine) execute(parent context.Context, mode, profile, component, configPath, ledgerAction string) (result Result, err error) {
+	if mode == "Audit" {
+		// The read-only audit path is native by design. Rejecting the mode here
+		// makes a future regression visible instead of silently spawning a
+		// PowerShell child process every five minutes again.
+		return Result{}, errors.New("hardening audit must use the native read-only path")
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	ctx, cancel := context.WithTimeout(parent, 2*time.Minute)

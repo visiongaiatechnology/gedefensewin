@@ -20,6 +20,7 @@ const (
 	maxRegistrySubkeys   = 4096
 	maxRegistryValueSize = 64 * 1024
 	maxDriverServices    = 4096
+	maxUserHiveSIDs      = 64
 )
 
 var advapi32Spyware = syscall.NewLazyDLL("advapi32.dll")
@@ -37,9 +38,9 @@ const (
 )
 
 // ReadCapabilityStates reads the current capability-access consent store for the
-// capabilities this package monitors. Both machine and user hives are read
-// because Windows records packaged and unpackaged usage in both. A missing area
-// is not an error (the capability may simply never have been used).
+// capabilities this package monitors. Under LocalSystem (Session 0),
+// HKEY_CURRENT_USER resolves to .DEFAULT, so mounted interactive user hives
+// under HKEY_USERS\<SID> are enumerated alongside HKEY_LOCAL_MACHINE and HKEY_CURRENT_USER.
 func ReadCapabilityStates() ([]CapabilityState, error) {
 	var states []CapabilityState
 	var firstErr error
@@ -50,26 +51,77 @@ func ReadCapabilityStates() ([]CapabilityState, error) {
 		CapabilityLocation,
 	}
 	const consentRoot = `SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore`
+	type hiveTarget struct {
+		root   syscall.Handle
+		prefix string
+	}
+	targets := []hiveTarget{
+		{root: syscall.HKEY_LOCAL_MACHINE, prefix: ""},
+		{root: syscall.HKEY_CURRENT_USER, prefix: ""},
+	}
+	for _, sid := range enumerateActiveUserSIDs() {
+		targets = append(targets, hiveTarget{root: syscall.HKEY_USERS, prefix: sid + `\`})
+	}
+
+	seen := make(map[string]struct{}, 64)
 	for _, capability := range capabilities {
-		for _, hive := range []struct {
-			root syscall.Handle
-			name string
-		}{{syscall.HKEY_LOCAL_MACHINE, "HKLM"}, {syscall.HKEY_CURRENT_USER, "HKCU"}} {
-			path := consentRoot + `\` + capability + `\NonPackaged`
-			entries, err := readCapabilityArea(hive.root, path, capability)
+		for _, target := range targets {
+			path := target.prefix + consentRoot + `\` + capability + `\NonPackaged`
+			entries, err := readCapabilityArea(target.root, path, capability)
 			if err != nil {
 				if !errors.Is(err, syscall.ERROR_FILE_NOT_FOUND) && firstErr == nil {
 					firstErr = fmt.Errorf("read capability consent %s: %w", capability, err)
 				}
 				continue
 			}
-			states = append(states, entries...)
-			if len(states) > maxRegistrySubkeys*4 {
-				return states, firstErr
+			for _, entry := range entries {
+				dedupeKey := entry.Capability + "|" + strings.ToLower(entry.Path) + "|" + fmt.Sprintf("%d:%d", entry.Start, entry.Stop)
+				if _, dup := seen[dedupeKey]; dup {
+					continue
+				}
+				seen[dedupeKey] = struct{}{}
+				states = append(states, entry)
+				if len(states) > maxRegistrySubkeys*4 {
+					return states, firstErr
+				}
 			}
 		}
 	}
 	return states, firstErr
+}
+
+func enumerateActiveUserSIDs() []string {
+	key, err := openRegistryKey(syscall.HKEY_USERS, "")
+	if err != nil {
+		return nil
+	}
+	defer syscall.RegCloseKey(key)
+	var sids []string
+	for index := uint32(0); index < maxUserHiveSIDs; index++ {
+		name, enumErr := enumRegistryKey(key, index)
+		if enumErr != nil {
+			break
+		}
+		if shouldScanUserHiveSID(name) {
+			sids = append(sids, name)
+		}
+	}
+	return sids
+}
+
+func shouldScanUserHiveSID(name string) bool {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return false
+	}
+	lower := strings.ToLower(trimmed)
+	if lower == ".default" || strings.HasSuffix(lower, "_classes") {
+		return false
+	}
+	if lower == "s-1-5-18" || lower == "s-1-5-19" || lower == "s-1-5-20" {
+		return false
+	}
+	return strings.HasPrefix(lower, "s-1-")
 }
 
 func readCapabilityArea(hive syscall.Handle, path, capability string) ([]CapabilityState, error) {
@@ -151,14 +203,26 @@ func EnumerateDriverServices() ([]DriverService, error) {
 		if typeErr != nil {
 			continue
 		}
+		resolvedPath := expandRegistryImagePath(imagePath, systemRoot)
 		service := DriverService{
 			Name:      name,
 			Type:      serviceType,
 			Start:     start,
-			ImagePath: expandRegistryImagePath(imagePath, systemRoot),
+			ImagePath: resolvedPath,
 		}
 		if !service.IsKernelDriver() {
 			continue
+		}
+		if service.ImagePath == "" && name != "" {
+			candidate := filepath.Join(systemRoot, "System32", "drivers", name+".sys")
+			if info, statErr := os.Stat(candidate); statErr == nil && info.Mode().IsRegular() {
+				service.ImagePath = candidate
+			}
+		}
+		if service.ImagePath != "" {
+			if _, statErr := os.Stat(service.ImagePath); errors.Is(statErr, os.ErrNotExist) {
+				service.Signature = "not_present"
+			}
 		}
 		services = append(services, service)
 		if len(services) >= maxDriverServices {
@@ -201,6 +265,8 @@ func expandRegistryImagePath(raw, systemRoot string) string {
 		value = systemRoot + value[len(`\systemroot`):]
 	} else if strings.HasPrefix(value, `\??\`) {
 		value = value[4:]
+	} else if strings.HasPrefix(lower, `system32\`) || strings.HasPrefix(lower, `syswow64\`) {
+		value = strings.TrimRight(systemRoot, `\`) + `\` + value
 	}
 	value = expandWindowsEnvironment(value)
 	value = strings.TrimSpace(strings.Trim(value, `"`))
@@ -379,10 +445,14 @@ func readRegistryValue(key syscall.Handle, name string) (uint32, []byte, error) 
 	return valueType, buffer[:size], nil
 }
 
-// NewHostEngine builds an engine whose driver-signature verifier is the real
-// WinVerifyTrust-backed Authenticode check. It is the production constructor for
-// the service wiring; tests use New() with an injected verifier.
+// NewHostEngine builds an engine whose driver-signature verifier uses embedded
+// Authenticode plus Windows Catalog (.cat) verification so inbox Microsoft
+// drivers are not misclassified as invalid/unsigned.
 func NewHostEngine(settings Settings, ledger Ledger) *Engine {
-	settings.VerifyDriverSignature = winapi.VerifyAuthenticode
+	settings.VerifyDriverSignature = winapi.VerifyDriverSignature
+	settings.VerifyDriverDetailed = func(path string) (string, error) {
+		info, err := winapi.VerifyCodeSignature(path)
+		return string(info.Status), err
+	}
 	return New(settings, ledger)
 }

@@ -12,22 +12,48 @@ import (
 )
 
 func (e *Engine) SyncFeeds(ctx context.Context) error {
+	e.threatEnforceMu.Lock()
+	defer e.threatEnforceMu.Unlock()
 	if err := e.feeds.Sync(ctx); err != nil {
 		_ = e.ledger.Append("mhx.intelligence", "12h-sync", "failed")
 		return err
 	}
 	status := e.feeds.Status()
-	if err := e.applyThreatEnforcement(ctx, status); err != nil {
+	if err := e.applyThreatEnforcementLocked(ctx, status); err != nil {
 		return err
 	}
 	return e.ledger.Append("mhx.intelligence", "12h-sync", "verified")
 }
 
 func (e *Engine) applyThreatEnforcement(ctx context.Context, status threatintel.Status) error {
+	e.threatEnforceMu.Lock()
+	defer e.threatEnforceMu.Unlock()
+	if e.feeds != nil {
+		status = e.feeds.Status()
+	}
+	return e.applyThreatEnforcementLocked(ctx, status)
+}
+
+func (e *Engine) threatEnforcementConverged(status threatintel.Status) bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.threatEnforcement.State == "VERIFIED" &&
+		!e.threatEnforcement.CleanupPending &&
+		e.threatEnforcement.ActiveGeneration == status.EnforcementGeneration &&
+		e.threatEnforcement.ProtectionGeneration == status.ProtectionGeneration &&
+		e.threatEnforcement.Indicators == status.BlockingIndicators
+}
+
+func (e *Engine) applyThreatEnforcementLocked(ctx context.Context, status threatintel.Status) error {
 	if status.BlockingIndicators <= 0 || status.BlockingFeedsTotal <= 0 || status.BlockingFeedsReady != status.BlockingFeedsTotal || len(status.EnforcementGeneration) != 64 {
 		e.setThreatEnforcementFailure(status.EnforcementGeneration, "threat intelligence enforcement snapshot is not ready")
 		_ = e.ledger.Append("mhx.intelligence", "enforcement-snapshot", "rejected")
 		return errors.New("threat intelligence enforcement snapshot is not ready")
+	}
+	if e.threatEnforcementConverged(status) {
+		if rules, clean := verifyNativeThreatIntelFirewall(ctx, status.EnforcementGeneration); clean && rules > 0 {
+			return nil
+		}
 	}
 	e.setThreatEnforcementApplying(status)
 	if err := e.acquirePolicy(ctx); err != nil {
@@ -88,15 +114,16 @@ func (e *Engine) setThreatEnforcementVerified(status threatintel.Status, result 
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.threatEnforcement = ThreatEnforcementStatus{
-		State:             "VERIFIED",
-		DesiredGeneration: status.EnforcementGeneration,
-		ActiveGeneration:  result.Generation,
-		Indicators:        result.Indicators,
-		Rules:             result.Rules,
-		Shards:            result.Shards,
-		Mode:              result.Mode,
-		CleanupPending:    result.CleanupPending,
-		VerifiedUTC:       time.Now().UTC(),
+		State:                "VERIFIED",
+		DesiredGeneration:    status.EnforcementGeneration,
+		ActiveGeneration:     result.Generation,
+		ProtectionGeneration: status.ProtectionGeneration,
+		Indicators:           result.Indicators,
+		Rules:                result.Rules,
+		Shards:               result.Shards,
+		Mode:                 result.Mode,
+		CleanupPending:       result.CleanupPending,
+		VerifiedUTC:          time.Now().UTC(),
 	}
 	if result.CleanupPending {
 		e.threatEnforcement.State = "VERIFIED_CLEANUP_PENDING"
@@ -230,6 +257,8 @@ func (e *Engine) SetProtectedNetworkPolicy(ctx context.Context, prefixes []strin
 	if ctx == nil {
 		return ProtectedNetworkPolicy{}, errors.New("protected network policy requires context")
 	}
+	e.threatEnforceMu.Lock()
+	defer e.threatEnforceMu.Unlock()
 	policy, err := e.feeds.SetProtectedPrefixes(prefixes)
 	if err != nil {
 		_ = e.ledger.Append("mhx.intelligence", "protected-networks", "rejected")
@@ -237,7 +266,7 @@ func (e *Engine) SetProtectedNetworkPolicy(ctx context.Context, prefixes []strin
 	}
 	status := e.feeds.Status()
 	if status.BlockingIndicators > 0 && status.BlockingFeedsReady == status.BlockingFeedsTotal {
-		if err := e.applyThreatEnforcement(ctx, status); err != nil {
+		if err := e.applyThreatEnforcementLocked(ctx, status); err != nil {
 			_ = e.ledger.Append("mhx.intelligence", "protected-networks", "enforcement-pending")
 			return policy, err
 		}

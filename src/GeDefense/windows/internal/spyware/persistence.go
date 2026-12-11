@@ -23,6 +23,7 @@ const (
 	PersistenceCOMHijack         PersistenceKind = "COM_CLSID_HIJACK"
 	PersistenceWMISubscription   PersistenceKind = "WMI_SUBSCRIPTION"
 	PersistenceBITSCallback      PersistenceKind = "BITS_NOTIFY_CMDLINE"
+	PersistenceTarraskTask       PersistenceKind = "TARRASK_HIDDEN_TASK"
 )
 
 // PersistenceObservation is one value read from a monitored persistence
@@ -41,6 +42,7 @@ type PersistenceObservation struct {
 var lsaKnownPackages = map[string]struct{}{
 	"kerberos": {}, "msv1_0": {}, "schannel": {}, "wdigest": {}, "tspkg": {},
 	"pku2u": {}, "cloudap": {}, "negoexts": {}, "livessp": {}, "credssp": {},
+	"scecli": {}, "rassfm": {},
 }
 
 // suspiciousNotifyExecutables are interpreters/loaders that must not appear in
@@ -55,11 +57,12 @@ var suspiciousNotifyExecutables = map[string]struct{}{
 // It never enforces by itself: it returns the finding the engine records (and,
 // where an enforcement adapter exists, the response that would be requested).
 func ClassifyPersistence(observation PersistenceObservation) *Finding {
-	value := sanitizeText(observation.ValueData)
-	if value == "" {
+	value := strings.TrimSpace(sanitizeText(observation.ValueData))
+	trimmedNoQuotes := strings.TrimSpace(strings.Trim(value, `"'`))
+	if trimmedNoQuotes == "" {
 		return nil
 	}
-	base := strings.ToLower(filepath.Base(strings.TrimSpace(value)))
+	base := strings.ToLower(filepath.Base(trimmedNoQuotes))
 	userWritable := isUserWritablePath(value)
 	systemPath := isCanonicalSystemPath(value)
 
@@ -87,7 +90,8 @@ func ClassifyPersistence(observation PersistenceObservation) *Finding {
 		detail = "DLL-Persistenz zeigt auf einen benutzerbeschreibbaren oder nicht-System-Pfad"
 	case PersistenceLSAPackages:
 		name := strings.ToLower(strings.TrimSuffix(base, ".dll"))
-		if _, known := lsaKnownPackages[name]; known && systemPath {
+		bareModule := !strings.ContainsAny(trimmedNoQuotes, `\/`)
+		if _, known := lsaKnownPackages[name]; known && (systemPath || bareModule) {
 			return nil
 		}
 		severity, title = SeverityHigh, "LSA-Sicherheitspaket außerhalb des Standards"
@@ -113,6 +117,9 @@ func ClassifyPersistence(observation PersistenceObservation) *Finding {
 		}
 		severity, title = SeverityHigh, "BITS-Notify-CmdLine mit Interpreter"
 		detail = "BITS-Job startet einen Interpreter/Downloader als Benachrichtigungsaktion"
+	case PersistenceTarraskTask:
+		severity, title = SeverityCritical, "Versteckter Scheduled Task ohne Security Descriptor (Tarrask)"
+		detail = "TaskCache Tree-Eintrag besitzt kein SD-Attribut und umgeht Standard-Task-Enumeration"
 	default:
 		return nil
 	}

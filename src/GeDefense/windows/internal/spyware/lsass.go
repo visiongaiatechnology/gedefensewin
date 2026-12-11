@@ -34,7 +34,7 @@ func ClassifyLSASSAccess(accessMask uint32, callerImage, callerSignature string,
 	}
 	base := strings.ToLower(filepath.Base(strings.TrimSpace(callerImage)))
 	signature := strings.ToLower(strings.TrimSpace(callerSignature))
-	trustedSigner := signature == "microsoft" || signature == "valid" || signature == "signed"
+	trustedSigner := signature == "microsoft" || signature == "valid" || signature == "signed" || signature == "catalog"
 	if _, allowed := lsassReaderAllowlist[base]; allowed && trustedSigner {
 		return nil
 	}

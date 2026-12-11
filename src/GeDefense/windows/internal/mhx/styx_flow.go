@@ -102,6 +102,7 @@ type StyxFlowSample struct {
 	RxBytes                uint64     `json:"rxBytes"`
 	TxObservationAvailable bool       `json:"txObservationAvailable"`
 	RxObservationAvailable bool       `json:"rxObservationAvailable"`
+	DNSSeen                bool       `json:"dnsSeen,omitempty"`
 	Timestamp              time.Time  `json:"timestamp"`
 	Comm                   string     `json:"comm,omitempty"`
 	ProcessPath            string     `json:"processPath,omitempty"`

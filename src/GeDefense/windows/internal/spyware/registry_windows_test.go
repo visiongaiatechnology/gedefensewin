@@ -65,6 +65,8 @@ func TestExpandRegistryImagePath(t *testing.T) {
 	cases := map[string]string{
 		`\SystemRoot\System32\drivers\foo.sys`:     `C:\Windows\System32\drivers\foo.sys`,
 		`%SystemRoot%\System32\drivers\bar.sys`:    envRoot + `\System32\drivers\bar.sys`,
+		`system32\drivers\ztdns.sys`:               `C:\Windows\system32\drivers\ztdns.sys`,
+		`System32\DRIVERS\wanarp.sys`:              `C:\Windows\System32\DRIVERS\wanarp.sys`,
 		`\??\C:\Windows\System32\drivers\baz.sys`:  `C:\Windows\System32\drivers\baz.sys`,
 		`C:\Windows\System32\drivers\raw.sys`:      `C:\Windows\System32\drivers\raw.sys`,
 		`"C:\Windows\System32\drivers\quoted.sys"`: `C:\Windows\System32\drivers\quoted.sys`,
@@ -109,12 +111,52 @@ func TestHostEngineUsesRealAuthenticodeVerifier(t *testing.T) {
 		}
 	}
 	if candidate != "" {
-		if status := engine.driverSignatureStatus(candidate); status != "valid" {
-			t.Logf("driver %s signature status = %s (informational; some images are catalog-signed)", candidate, status)
+		status := engine.driverSignatureStatus(candidate)
+		if status != "valid" && status != "embedded" && status != "catalog" {
+			t.Fatalf("driver %s signature status = %q, want valid/embedded/catalog", candidate, status)
 		}
 	}
-	if status := engine.driverSignatureStatus(filepath.Join(t.TempDir(), "missing.sys")); status != "invalid" {
-		t.Fatalf("missing file signature status = %q, want invalid", status)
+	if status := engine.driverSignatureStatus(filepath.Join(t.TempDir(), "missing.sys")); status != "invalid" && status != "unverified" {
+		t.Fatalf("missing file signature status = %q, want invalid/unverified", status)
+	}
+}
+
+func TestShouldScanUserHiveSID(t *testing.T) {
+	for _, wantTrue := range []string{
+		"S-1-5-21-123456789-1000-2000-1001",
+		"S-1-12-1-99999-88888-77777-1001",
+	} {
+		if !shouldScanUserHiveSID(wantTrue) {
+			t.Fatalf("expected user SID %q to be scanned", wantTrue)
+		}
+	}
+	for _, wantFalse := range []string{
+		"",
+		".DEFAULT",
+		"S-1-5-18",
+		"S-1-5-19",
+		"S-1-5-20",
+		"S-1-5-21-123456789-1000-2000-1001_Classes",
+	} {
+		if shouldScanUserHiveSID(wantFalse) {
+			t.Fatalf("expected non-user hive %q to be skipped", wantFalse)
+		}
+	}
+}
+
+func TestCatalogSignedDriverAndLSASSAllowed(t *testing.T) {
+	now := time.Unix(1700000000, 0).UTC()
+	drv := DriverService{
+		Name:      "ntfs",
+		ImagePath: `C:\Windows\System32\drivers\ntfs.sys`,
+		Type:      1,
+		Signature: "catalog",
+	}
+	if finding := ClassifyDriverService(drv, SecurityPosture{VulnerableDriverBlocklistEnabled: true, HVCIEnabled: true}, now); finding != nil {
+		t.Fatalf("catalog-signed driver must not false-positive: %+v", finding)
+	}
+	if finding := ClassifyLSASSAccess(ProcessVMRead, `C:\Windows\System32\svchost.exe`, "catalog", now); finding != nil {
+		t.Fatalf("catalog-signed svchost LSASS access must be suppressed: %+v", finding)
 	}
 }
 

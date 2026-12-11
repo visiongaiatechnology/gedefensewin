@@ -47,6 +47,40 @@ const (
 	maxETWNameChars       = 256
 	maxETWEventQueue      = 1024
 	maxETWPropertiesBytes = 64 << 10
+	maxETWProviders       = 16
+)
+
+// Microsoft-Windows-Threat-Intelligence (ETW-Ti) live keyword masks.
+// Values verified against the live provider manifest and documented by the
+// Windows ETW-Ti consumer contract: these bits are the only keywords a
+// user-mode antimalware consumer subscribes to for remote process/thread
+// manipulation. DEVICE_EVENTS and DRIVER_EVENTS require an additional
+// Microsoft-verified (PPL/ELAM) caller context and are therefore optional.
+const (
+	ThreatIntKeywordAllocVMRemote          uint64 = 0x00000004
+	ThreatIntKeywordProtectVMRemote        uint64 = 0x00000040
+	ThreatIntKeywordMapViewRemote          uint64 = 0x00000400
+	ThreatIntKeywordQueueUserAPCRemote     uint64 = 0x00001000
+	ThreatIntKeywordSetThreadContextRemote uint64 = 0x00004000
+	ThreatIntKeywordWriteVMRemote          uint64 = 0x00080000
+	ThreatIntKeywordSuspendThread          uint64 = 0x00100000
+	ThreatIntKeywordDeviceEvents           uint64 = 0x40000000
+	ThreatIntKeywordDriverEvents           uint64 = 0x80000000
+
+	// ThreatIntKeywordUserModeMask is the passiv/subscription mask for a
+	// user-mode antimalware consumer. Keep it free of DEVICE/DRIVER events so a
+	// non-PPL process never demands privileges it cannot hold.
+	ThreatIntKeywordUserModeMask uint64 = ThreatIntKeywordAllocVMRemote |
+		ThreatIntKeywordProtectVMRemote |
+		ThreatIntKeywordMapViewRemote |
+		ThreatIntKeywordQueueUserAPCRemote |
+		ThreatIntKeywordSetThreadContextRemote |
+		ThreatIntKeywordWriteVMRemote |
+		ThreatIntKeywordSuspendThread
+
+	// ThreatIntKeywordOptionalMask must only be OR-ed in when the process runs
+	// as PPL antimalware with device/driver event privileges.
+	ThreatIntKeywordOptionalMask uint64 = ThreatIntKeywordDeviceEvents | ThreatIntKeywordDriverEvents
 )
 
 var (
@@ -64,6 +98,22 @@ var (
 	GUIDCodeIntegrity = syscall.GUID{
 		Data1: 0x4EE76BD8, Data2: 0x3CF4, Data3: 0x44A0,
 		Data4: [8]byte{0xA0, 0xAC, 0x39, 0x37, 0x64, 0x3E, 0x37, 0xA3},
+	}
+	// GUIDDNSClient is Microsoft-Windows-DNS-Client {1C95126E-7EEA-49A9-A3FE-A378B03DDB4D}.
+	GUIDDNSClient = syscall.GUID{
+		Data1: 0x1C95126E, Data2: 0x7EEA, Data3: 0x49A9,
+		Data4: [8]byte{0xA3, 0xFE, 0xA3, 0x78, 0xB0, 0x3D, 0xDB, 0x4D},
+	}
+	// GUIDWMIActivity is Microsoft-Windows-WMI-Activity {1418EF04-B0B4-4771-8A4C-52B51171A3C3}.
+	GUIDWMIActivity = syscall.GUID{
+		Data1: 0x1418EF04, Data2: 0xB0B4, Data3: 0x4771,
+		Data4: [8]byte{0x8A, 0x4C, 0x52, 0xB5, 0x11, 0x71, 0xA3, 0xC3},
+	}
+	// GUIDThreatIntelligence is Microsoft-Windows-Threat-Intelligence
+	// {F4E1897C-BB5D-5668-F1D8-040F4D8DD344} (live-verified provider identity).
+	GUIDThreatIntelligence = syscall.GUID{
+		Data1: 0xF4E1897C, Data2: 0xBB5D, Data3: 0x5668,
+		Data4: [8]byte{0xF1, 0xD8, 0x04, 0x0F, 0x4D, 0x8D, 0xD3, 0x44},
 	}
 )
 
@@ -230,10 +280,22 @@ type ETWEvent struct {
 	Kind         string
 	EventID      uint16
 	Opcode       uint8
+	Keyword      uint64
 	PID          uint32
 	TID          uint32
 	TimestampUTC time.Time
 	Properties   map[string]string
+}
+
+// ETWProviderState reports the per-provider enable outcome of one ETW session
+// without collapsing it into a single error string. It is what an honest
+// capability posture needs: a session can run with a partially unavailable
+// provider (for example ETW-Ti without PPL antimalware protection).
+type ETWProviderState struct {
+	GUID    syscall.GUID
+	Name    string
+	Enabled bool
+	Error   string
 }
 
 // ETWStatus reports bounded session telemetry counters honestly.
@@ -243,4 +305,5 @@ type ETWStatus struct {
 	EventsRead    uint64
 	DroppedEvents uint64
 	LastError     string
+	Providers     []ETWProviderState
 }

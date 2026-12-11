@@ -1,0 +1,21 @@
+[package]
+name = "vgt-amsi-provider"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+description = "VGT GeDefense in-process AMSI provider (zero-dependency COM cdylib)"
+license = "AGPL-3.0-only"
+publish = false
+# This crate intentionally has no [dependencies] section: the provider must be
+# buildable offline with only the Rust standard library (core + std).
+
+[lib]
+name = "vgt_amsi_provider"
+crate-type = ["cdylib"]
+
+[profile.release]
+# No unwinding across the COM/FFI boundary; a panic would be a bug and aborts.
+panic = "abort"
+lto = true
+codegen-units = 1
+opt-level = 2

@@ -24,11 +24,17 @@ package app
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/visiongaiatechnology/gedefense/windows/internal/chameleon"
 	"github.com/visiongaiatechnology/gedefense/windows/internal/evidence"
+	"github.com/visiongaiatechnology/gedefense/windows/internal/lockdown"
+	"github.com/visiongaiatechnology/gedefense/windows/internal/parsercells"
+	"github.com/visiongaiatechnology/gedefense/windows/internal/permits"
+	"github.com/visiongaiatechnology/gedefense/windows/internal/sbc"
 	"github.com/visiongaiatechnology/gedefense/windows/internal/spyware"
 	"github.com/visiongaiatechnology/gedefense/windows/internal/witness"
 )
@@ -162,6 +168,11 @@ func v6ConfigFromValues(section map[string]any) v6Config {
 	return config
 }
 
+// SpywareEnforcerFunc executes active containment for high-severity spyware
+// findings when active mode is enabled. It must return acted=true only when an
+// actual OS/WFP containment action took effect.
+type SpywareEnforcerFunc func(finding spyware.Finding) (response string, acted bool)
+
 // v6Runtime owns the V6 sensor supervisor, the spyware engine and the witness
 // engine. It is safe for the settings applier to call Configure while the
 // supervisor is running.
@@ -176,17 +187,31 @@ type v6Runtime struct {
 	applyMu sync.Mutex
 
 	// mu guards the fields below.
-	mu             sync.Mutex
-	config         v6Config
-	spyware        *spyware.Engine
-	witness        *witness.Engine
-	witnessState   string
-	witnessReason  string
-	sensorProblems map[string]string
-	lockState      string
-	runCtx         context.Context
-	runCancel      context.CancelFunc
-	running        bool
+	mu                sync.Mutex
+	config            v6Config
+	spyware           *spyware.Engine
+	spywareEnforcer   SpywareEnforcerFunc
+	capabilityAllowed func(string) bool
+	dnsObserver       func(pid uint32, query string)
+	etwRunning        bool
+	etwTiActive       bool
+	etwTiReason       string
+	kernelEnforcement string
+	sbcFusion         *sbc.FusionEngine
+	permitBroker      *permits.Broker
+	secCrit           *secCritTracker
+	chameleonStatus   chameleon.StatusProjection
+	lockdownEngine    *lockdown.Engine
+	parserCells       *parsercells.Engine
+	isolationErr      string
+	witness           *witness.Engine
+	witnessState      string
+	witnessReason     string
+	sensorProblems    map[string]string
+	lockState         string
+	runCtx            context.Context
+	runCancel         context.CancelFunc
+	running           bool
 }
 
 // newV6Runtime builds the V6 runtime. It performs no OS access: the spyware
@@ -195,17 +220,115 @@ type v6Runtime struct {
 // collectors and reported by SpywareStatus. The witness engine is only built
 // once the operator activates it and a valid provisioning document exists.
 func newV6Runtime(root, dataRoot, version string, ledger *evidence.Ledger) *v6Runtime {
+	var permitStorePath, chameleonManifestPath string
+	if dataRoot != "" {
+		permitStorePath = filepath.Join(dataRoot, "permits.json")
+		chameleonManifestPath = filepath.Join(dataRoot, "chameleon.json")
+	}
+	broker, _ := permits.Open(permitStorePath, nil)
+	chamProj, chamErr := chameleon.LoadManifest(chameleonManifestPath)
 	runtime := &v6Runtime{
 		root: root, dataRoot: dataRoot, version: version, ledger: ledger,
-		config:         defaultV6Config(),
-		witnessState:   witnessStateDisabled,
-		witnessReason:  "witness activation has not been evaluated yet",
-		sensorProblems: make(map[string]string, 4),
-		lockState:      v6LockUnavailable,
+		config:          defaultV6Config(),
+		sbcFusion:       sbc.NewFusionEngine(sbc.DefaultHalfLifeMin),
+		permitBroker:    broker,
+		secCrit:         newSecCritTracker(),
+		chameleonStatus: chamProj,
+		witnessState:    witnessStateDisabled,
+		witnessReason:   "witness activation has not been evaluated yet",
+		sensorProblems:  make(map[string]string, 4),
+		lockState:       v6LockUnavailable,
 	}
-	runtime.spyware = newV6SpywareEngine(ledger)
+	if chamErr != nil {
+		runtime.noteSensorProblem("chameleon", chamErr)
+	}
+	runtime.spyware = newV6SpywareEngineWithAllowlist(ledger, runtime.isCapabilityAllowed)
 	runtime.syncSpywareHook(runtime.config)
+	runtime.initIsolation()
 	return runtime
+}
+
+// SetDNSObserver wires real-time ETW DNS-Client attribution notifications.
+func (r *v6Runtime) SetDNSObserver(fn func(pid uint32, query string)) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.dnsObserver = fn
+	r.mu.Unlock()
+}
+
+func (r *v6Runtime) setETWRunning(running bool) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.etwRunning = running
+	r.mu.Unlock()
+}
+
+// ETWRunning reports whether the real-time ETW consumer session is active.
+func (r *v6Runtime) ETWRunning() bool {
+	if r == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.etwRunning
+}
+
+// SetSpywareEnforcer wires the real containment callback into v6Runtime and
+// refreshes active hook state immediately.
+func (r *v6Runtime) SetSpywareEnforcer(enforcer SpywareEnforcerFunc) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.spywareEnforcer = enforcer
+	cfg := r.config
+	r.mu.Unlock()
+	r.syncSpywareHook(cfg)
+}
+
+// SetCapabilityAllowlist connects the unified operator/sentinel allowlist used by
+// the capability consent classifier and bridges it into the PermitV1 broker.
+func (r *v6Runtime) SetCapabilityAllowlist(allowed func(string) bool) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.capabilityAllowed = allowed
+	broker := r.permitBroker
+	r.mu.Unlock()
+	if broker != nil {
+		broker.SetLegacyAllowlistBridge(allowed)
+	}
+}
+
+func (r *v6Runtime) isCapabilityAllowed(path string) bool {
+	if r == nil {
+		return false
+	}
+	r.mu.Lock()
+	broker := r.permitBroker
+	fn := r.capabilityAllowed
+	r.mu.Unlock()
+	if broker != nil {
+		return broker.Allows("SPYWARE.CAPABILITY", string(spyware.SourceCapability), path, "")
+	}
+	if fn == nil {
+		return false
+	}
+	return fn(path)
+}
+
+func (r *v6Runtime) hasSpywareEnforcer() bool {
+	if r == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.spywareEnforcer != nil
 }
 
 // SetSpywareMode switches anti-spyware mode between "observe" and "active".
@@ -239,21 +362,35 @@ func (r *v6Runtime) syncSpywareHook(cfg v6Config) {
 	if mode == "" {
 		mode = v6SpywareModeObserve
 	}
-	if !cfg.SpywareEnabled || mode != v6SpywareModeActive {
+	r.mu.Lock()
+	enforcer := r.spywareEnforcer
+	r.mu.Unlock()
+	if !cfg.SpywareEnabled {
 		r.spyware.SetFindingResponseHook(nil)
 		return
 	}
 	r.spyware.SetFindingResponseHook(func(f spyware.Finding) string {
-		if f.Severity != spyware.SeverityHigh && f.Severity != spyware.SeverityCritical {
+		_, multiCorroborated := r.ObserveFindingIntoSBC(f)
+		if mode != v6SpywareModeActive || enforcer == nil {
+			return ""
+		}
+		if f.Severity != spyware.SeverityCritical && !(f.Severity == spyware.SeverityHigh && multiCorroborated) {
 			return ""
 		}
 		if r.ledger != nil {
-			_ = r.ledger.Append("v6.active_guard", string(f.Source)+":"+f.Asset, f.Title)
+			_ = r.ledger.Append("v6.active_eval", string(f.Source)+":"+f.Asset, f.Title)
 		}
-		if f.Response == "OBSERVE_ONLY" || f.Response == "" {
-			return "ACTIVE_GUARD"
+		resp, acted := enforcer(f)
+		if !acted {
+			return "ACTIVE_ALERT_ONLY"
 		}
-		return f.Response + "|ACTIVE_GUARD"
+		if r.ledger != nil {
+			_ = r.ledger.Append("v6.active_enforced", string(f.Source)+":"+f.Asset, resp)
+		}
+		if resp != "" {
+			return resp
+		}
+		return "ACTIVE_CONTAINED"
 	})
 }
 
@@ -342,14 +479,17 @@ func (r *v6Runtime) Run(stop <-chan struct{}) {
 			r.setWitnessReason("witness engine could not start: " + boundedV6Reason(err))
 		}
 	}
+	r.startIsolation(runCtx)
 	r.applyMu.Unlock()
 
 	var sensors sync.WaitGroup
-	sensors.Add(4)
+	sensors.Add(6)
 	go func() { defer sensors.Done(); r.runCapabilitySensor(runCtx) }()
 	go func() { defer sensors.Done(); r.runDriverSensor(runCtx) }()
 	go func() { defer sensors.Done(); r.runPersistenceSensor(runCtx) }()
 	go func() { defer sensors.Done(); r.runLSASSSensor(runCtx) }()
+	go func() { defer sensors.Done(); r.runETWSensor(runCtx) }()
+	go func() { defer sensors.Done(); r.runKernelCapabilitySensor(runCtx) }()
 
 	<-stop
 	cancel()
@@ -372,11 +512,13 @@ func (r *v6Runtime) Run(stop <-chan struct{}) {
 	if engine != nil {
 		_ = engine.Close()
 	}
+	r.closeIsolation()
 }
 
 // Close is the idempotent shutdown hook for App.Run. It stops the witness
 // engine even if the supervisor returned early.
 func (r *v6Runtime) Close() error {
+	r.closeIsolation()
 	r.applyMu.Lock()
 	defer r.applyMu.Unlock()
 	r.mu.Lock()
@@ -440,6 +582,7 @@ func (r *v6Runtime) SpywareStatus() spyware.Status {
 	if engine != nil {
 		status = engine.Status()
 	}
+	status.ActiveEnforceReady = r.hasSpywareEnforcer()
 	status.Enabled = config.SpywareEnabled
 	if !config.SpywareEnabled {
 		status.Mode = "disabled"
@@ -450,7 +593,7 @@ func (r *v6Runtime) SpywareStatus() spyware.Status {
 			mode = v6SpywareModeObserve
 		}
 		status.Mode = mode
-		status.ActiveEnforced = mode == v6SpywareModeActive
+		status.ActiveEnforced = mode == v6SpywareModeActive && status.ActiveEnforceReady
 	}
 	status.BYOVDWatched = config.SpywareEnabled && config.BYOVD
 	status.CapabilityWatch = config.SpywareEnabled && config.Capability
@@ -585,4 +728,18 @@ func boundedV6ReasonText(text string) string {
 		text = text[:200]
 	}
 	return text
+}
+
+func extractSpywareTargetPath(finding spyware.Finding) string {
+	for _, prefix := range []string{"callerImage=", "path=", "imagePath="} {
+		for _, item := range finding.Evidence {
+			if strings.HasPrefix(item, prefix) {
+				candidate := strings.TrimSpace(strings.TrimPrefix(item, prefix))
+				if candidate != "" {
+					return candidate
+				}
+			}
+		}
+	}
+	return ""
 }

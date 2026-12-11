@@ -23,6 +23,12 @@ $startMenu = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\V
 $uninstallKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\VGTGeDefense'
 $runKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'
 $stateKey = 'HKLM:\SOFTWARE\VGT\GeDefense'
+# Product-owned AMSI provider identity (COM CLSID). Must match
+# src/GeDefense/amsi-provider/src/ffi.rs (PROVIDER_CLSID) and
+# installer/Install-GeDefense.ps1.
+$amsiProviderClsid = '{B2D685BE-C455-4C5E-A5E7-7CCE48C759C9}'
+$amsiProviderKeyRoot = 'HKLM:\SOFTWARE\Microsoft\AMSI\Providers'
+$amsiClassesKeyRoot = 'HKLM:\SOFTWARE\Classes\CLSID'
 $operatorGroup = 'VGT GeDefense Operators'
 $resolvedDiagnosticLog = ''
 $script:uninstallLogReady = $false
@@ -122,6 +128,49 @@ function Initialize-VgtUninstallLogging {
     Write-VgtUninstallPhase -Phase 'Logging' -State 'OK' -Detail ('persistent log: {0}' -f $installerLog)
 }
 
+# Remove-VgtAmsiProvider de-registers only the product-owned AMSI provider. The
+# CLSID is a build constant, and the InprocServer32 path is compared against the
+# product's own bin directory before anything is deleted: a foreign COM
+# registration under the same CLSID is retained and reported as WARN.
+function Remove-VgtAmsiProvider {
+    param([Parameter(Mandatory)][string]$InstallRoot)
+    $providerKey = Join-Path $amsiProviderKeyRoot $amsiProviderClsid
+    $clsidKey = Join-Path $amsiClassesKeyRoot $amsiProviderClsid
+    $inprocServerKey = Join-Path $clsidKey 'InprocServer32'
+    $removed = $false
+    $retained = $false
+    if (Test-Path -LiteralPath $inprocServerKey) {
+        $registeredDll = ''
+        try { $registeredDll = [string](Get-Item -LiteralPath $inprocServerKey -ErrorAction Stop).GetValue('') } catch { $registeredDll = '' }
+        $owned = $false
+        if ($registeredDll) {
+            $expectedPrefix = [IO.Path]::GetFullPath((Join-Path $InstallRoot 'bin')).TrimEnd('\') + '\'
+            try { $owned = [IO.Path]::GetFullPath($registeredDll).StartsWith($expectedPrefix,[StringComparison]::OrdinalIgnoreCase) } catch { $owned = $false }
+        }
+        if ($owned) {
+            Remove-Item -LiteralPath $clsidKey -Recurse -Force -ErrorAction Stop
+            $removed = $true
+        } else {
+            $retained = $true
+            Write-VgtUninstallPhase -Phase 'AmsiProvider' -State 'WARN' -Detail 'foreign CLSID registration retained'
+        }
+    }
+    if (Test-Path -LiteralPath $providerKey) {
+        Remove-Item -LiteralPath $providerKey -Recurse -Force -ErrorAction Stop
+        $removed = $true
+    }
+    if (Test-Path -LiteralPath $stateKey) {
+        foreach ($propertyName in @('AmsiProviderClsid','AmsiProviderDll')) {
+            try { Remove-ItemProperty -LiteralPath $stateKey -Name $propertyName -ErrorAction SilentlyContinue } catch {}
+        }
+    }
+    if ($removed) {
+        Write-VgtUninstallPhase -Phase 'AmsiProvider' -State 'OK' -Detail 'AMSI provider registration removed'
+    } elseif (-not $retained) {
+        Write-VgtUninstallPhase -Phase 'AmsiProvider' -State 'ABSENT' -Detail 'no product AMSI provider registration present'
+    }
+}
+
 trap {
     try {
         $msg = if ($_.Exception) { $_.Exception.Message } else { 'Unknown uninstaller exception' }
@@ -214,6 +263,7 @@ if (Test-Path -LiteralPath $startMenu) { Remove-Item -LiteralPath $startMenu -Re
 if (Test-Path -LiteralPath $uninstallKey) { Remove-Item -LiteralPath $uninstallKey -Force }
 if (Test-Path -LiteralPath $runKey) { Remove-ItemProperty -LiteralPath $runKey -Name 'VGTGeDefenseTray' -ErrorAction SilentlyContinue }
 Write-VgtUninstallPhase -Phase 'Registration' -State 'OK' -Detail 'shortcuts, run key and uninstall key removed'
+Remove-VgtAmsiProvider -InstallRoot $installRoot
 
 # Only remove local group members/groups that this product provably created.
 $state = $null

@@ -1,0 +1,68 @@
+; STATUS: PLATIN VGT SUPREME
+;
+; VgtElam.inf - installation of the minimal VGT GeDefense Early Launch
+; Anti-Malware driver.
+;
+; Requirements implemented here (Microsoft "ELAM Driver Requirements"):
+;   - boot-start service: StartType = 0 (SERVICE_BOOT_START)
+;   - LoadOrderGroup = "Early-Launch"
+;   - ErrorControl = 3 (SERVICE_ERROR_CRITICAL)
+;   - legacy (non-PnP) installation: an AM driver owns no devices and must not
+;     get a PDO reference
+;   - mandatory [SignatureAttributes] section with Elam = true
+;
+; Production signing additionally requires the Early Launch EKU
+; 1.3.6.1.4.1.311.61.4.1, WHQL/attestation submission and Microsoft MVI
+; membership. See docs/KERNEL-PHASE3-ELAM.md.
+;
+; The catalog file is produced by the signing pipeline (inf2cat + signtool);
+; it is never committed as a binary.
+
+[Version]
+Signature       = "$WINDOWS NT$"
+Class           = System
+ClassGuid       = {4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider        = %VGT%
+CatalogFile     = VgtElam.cat
+DriverVer       = 12/08/2026,1.0.0.0
+PnpLockdown     = 1
+
+[DestinationDirs]
+DefaultDestDir          = 12
+VgtElam.CopyList        = 12
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+VgtElam.sys = 1,,
+
+[DefaultInstall]
+CopyFiles = VgtElam.CopyList
+
+[DefaultInstall.Services]
+AddService = VgtElam, 0x00000002, VgtElam.Service
+
+[VgtElam.CopyList]
+VgtElam.sys
+
+[VgtElam.Service]
+DisplayName    = %VgtElamServiceName%
+Description    = %VgtElamServiceDescription%
+ServiceType    = 1       ; SERVICE_KERNEL_DRIVER
+StartType      = 0       ; SERVICE_BOOT_START
+ErrorControl   = 3       ; SERVICE_ERROR_CRITICAL
+LoadOrderGroup = "Early-Launch"
+ServiceBinary  = %12%\VgtElam.sys
+
+[SignatureAttributes]
+VgtElam.sys = SignatureAttributes.Elam
+
+[SignatureAttributes.Elam]
+Elam = true
+
+[Strings]
+VGT                       = "VisionGaiaTechnology"
+DiskName                  = "VGT GeDefense ELAM Driver"
+VgtElamServiceName        = "VGT GeDefense Early Launch Anti-Malware"
+VgtElamServiceDescription = "VGT GeDefense boot-start anti-malware classification driver"

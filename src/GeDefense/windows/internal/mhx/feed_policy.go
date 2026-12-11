@@ -277,8 +277,10 @@ func (e *Engine) SetFeedActions(ctx context.Context, updates []FeedActionUpdate,
 			return e.FeedPolicy(), fmt.Errorf("feed policy evidence preflight failed: %w", err)
 		}
 	}
+	e.threatEnforceMu.Lock()
 	now := time.Now().UTC()
 	if _, err := e.feeds.SetFeedActions(changes, reasonDigest, now); err != nil {
+		e.threatEnforceMu.Unlock()
 		e.ledgerAppend("threat-intelligence.feed-policy", "change", "rejected")
 		return e.FeedPolicy(), err
 	}
@@ -286,12 +288,15 @@ func (e *Engine) SetFeedActions(ctx context.Context, updates []FeedActionUpdate,
 	// response explicitly reports pending and the loop retries.
 	status := e.feeds.Status()
 	if status.BlockingIndicators > 0 {
-		if applyErr := e.applyThreatEnforcement(ctx, status); applyErr != nil {
+		if applyErr := e.applyThreatEnforcementLocked(ctx, status); applyErr != nil {
+			e.threatEnforceMu.Unlock()
 			e.ledgerAppend("threat-intelligence.feed-policy", "change", "pending-wfp-verification")
 		} else {
+			e.threatEnforceMu.Unlock()
 			e.ledgerAppend("threat-intelligence.feed-policy", "change", "verified")
 		}
 	} else {
+		e.threatEnforceMu.Unlock()
 		e.ledgerAppend("threat-intelligence.feed-policy", "change", "pending-no-validated-blocking")
 	}
 	e.wakeIntelligence()

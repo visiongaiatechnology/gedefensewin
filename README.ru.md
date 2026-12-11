@@ -1,6 +1,6 @@
 <div align="center">
 
-<img width="256" height="256" alt="GeDefense Windows" src="https://github.com/user-attachments/assets/978d2835-c915-473d-9995-d315efaa869c" />
+<img width="256" alt="GeDefense Titan" src="branding/gedefense-logo-v1.png" />
 
 # VGT GeDefense Titan
 
@@ -9,7 +9,7 @@
 [English](README.md) · [Deutsch](README.de.md) · **Русский** · [中文](README.zh.md)
 
 [![Лицензия](https://img.shields.io/badge/License-AGPL--3.0--only-blue?style=for-the-badge)](LICENSE)
-[![Версия](https://img.shields.io/badge/Version-6.1.0-orange?style=for-the-badge)](https://github.com/visiongaiatechnology/gedefensewin/releases)
+[![Версия](https://img.shields.io/badge/Version-6.3.0-orange?style=for-the-badge)](https://github.com/visiongaiatechnology/gedefensewin/releases/tag/v6.3.0)
 [![Статус](https://img.shields.io/badge/Status-Public_Beta-yellow?style=for-the-badge)](#public-beta-advisory)
 [![Платформа](https://img.shields.io/badge/Platform-Windows_11_x64-lightgrey?style=for-the-badge&logo=windows)](#system-requirements)
 [![Плоскость управления](https://img.shields.io/badge/Control_Plane-Local%2FSovereign-brightgreen?style=for-the-badge)](#local-sovereignty-and-privacy)
@@ -31,9 +31,9 @@
 <img width="1536" height="1024" alt="GeDefense_ Real Security, Many Feathers" src="https://github.com/user-attachments/assets/68406427-a185-4fa5-b06a-af874a747dcb" />
 
 > [!IMPORTANT]
-> **Обновление установщика (6.0.0):** Прежний самоподписанный PowerShell-bootstrap мог не работать на чистых установках Windows, поскольку сертификат VGT не был доверенным. Теперь выпуск использует брендированный **Inno Setup installer**, который автоматически импортирует бета-сертификат после принятия лицензии — ручные действия с сертификатом больше не нужны.
+> **GeDefense Windows 6.3.0 (`v6.3.0`):** Переводит периодическую проверку политик и аудит усиления на **нативные WinAPI/COM** (устранены ~92 периодических запуска PowerShell в час; проверки за `~30–90 мс`), добавляет основу собственного Rust **AMSI-провайдера** + DACL-защищённого брокера (живая подпись внешне заблокирована), интеграцию **ETW-Ti**, **PPL** и подготовку ядра **ELAM / `VgtShield.sys`** (`USER_MODE_ONLY` без драйверов, подписанных WDK/MVI), а также новый фирменный логотип **GeDefense Titan** в трее, окне Center, веб-интерфейсе (`TITAN 6.3`) и Inno Setup `7.1.1`.
 >
-> **[Скачать установщик GeDefense Windows 6.1.0](https://github.com/visiongaiatechnology/gedefensewin/releases/download/v6.1.0/GeDefense-Setup-Inno-x64-v6.1.0.exe)**
+> **[Скачать установщик GeDefense Windows 6.3.0 (x64)](https://github.com/visiongaiatechnology/gedefensewin/releases/download/v6.3.0/GeDefense-Setup-Inno-x64-v6.3.0.exe)** · **[SHA-256](https://github.com/visiongaiatechnology/gedefensewin/releases/download/v6.3.0/GeDefense-Setup-Inno-x64-v6.3.0.exe.sha256)** · **[Исходный архив (v6.3.0)](https://github.com/visiongaiatechnology/gedefensewin/releases/download/v6.3.0/VGT_GeDefense_Windows_6.3.0_Source.zip)**
 
 ## 🌐 Вселенная GeDefense
 
@@ -53,13 +53,13 @@ GeDefense — единая локальная security-fabric для Linux, Wind
 ## ⚠️ Предупреждение о публичной бета-версии
 
 > [!IMPORTANT]
-> **Статус: публичная бета-версия — GeDefense Windows 6.1.0.**
+> **Статус: публичная бета-версия — GeDefense Windows 6.3.0.**
 >
 > GeDefense Titan находится в активной разработке. **Эта бета-версия может содержать ошибки, в том числе дефекты безопасности.** Мы непрерывно работаем над усилением защиты, тестированием и исправлениями и приветствуем каждое воспроизводимое сообщение.
 >
 > - Используйте бета-версию сначала на тестовых системах, сохраняйте резервные копии и не полагайтесь на неё как на единственный механизм безопасности продуктивной среды.
 > - Сообщайте об ошибках, проблемах безопасности и пожеланиях к функциональности через [GitHub Issues](https://github.com/visiongaiatechnology/gedefensewin/issues) или ответственно через [SECURITY.md](SECURITY.md).
-> - Этот выпуск **подписан самоподписанным сертификатом** и **не имеет доверия публичного CA**; пока отсутствуют метка времени RFC 3161, механизм отзыва CRL/OCSP и внешне закреплённый канал защиты от отката. По этим причинам 6.1.0 **не является публично доверенным выпуском**. См. [Проверка и доверие](#verification-and-trust).
+> - Этот выпуск **подписан самоподписанным сертификатом** и **не имеет доверия публичного CA**; пока отсутствуют метка времени RFC 3161, механизм отзыва CRL/OCSP и внешне закреплённый канал защиты от отката. По этим причинам 6.3.0 **не является публично доверенным выпуском**. См. [Проверка и доверие](#verification-and-trust).
 > - Базовая архитектура проверяется автоматическими релизными шлюзами (Go race, Go vet, govulncheck, SBOM, provenance, шлюзы установщика и публикации). Реальную установку и изменения политик безопасности по-прежнему следует выполнять на изолированной тестовой виртуальной машине.
 
 ---
@@ -96,17 +96,17 @@ Titan объединяет:
 ---
 
 
-## Что нового в 6.1.0 ([CHANGELOG.md](CHANGELOG.md))
+## Что нового в 6.3.0 ([CHANGELOG.md](CHANGELOG.md))
 
-- **Microsoft Defender Deep Symbiosis (`GeDefense × Defender`):** двусторонняя корреляция по **16 Operational Event IDs** Defender (ASR `1121`/`1122`, CFA `1123`/`1124`, Network Protection `1125`/`1126`, ошибки лечения `1118`/`1119`, события tamper-защиты `5001`–`5013`) с авто-восстановлением (cooldown 60 с), верифицированным `MpCmdRun.exe`-оракулом для Titan (`ArtifactOracle`) и мостом доверия `FairScorer`.
-- **Обратимое сдерживание деревьев процессов (`NtSuspendProcess`):** заморозка, подтверждённое возобновление (`RESUME CONTAINED PROCESS`) и завершение деревьев процессов с проверкой CreationTime/ImagePath и интерфейсом Glass 2100 в **MHX XDR**.
-- **Офлайн-план `AGENTS.md` в мастере настройки (без удалённого AI API):** экспорт, копирование и стартовый промпт для безопасной настройки Windows-хоста, установленных программ и toolchain локальными ИИ-агентами (`Codex`, `Antigravity`, `Claude Code`) с поддержкой `setupDevRoots` без раскрытия секретов.
-- **Устойчивость и исправление UTF-8 BOM в Inno Setup 7:** фильтрация широких префиксов Spamhaus NDJSON (`< /16`, `< /32`) без срыва фидов, самовосстановление повреждённых JSON App Control, изоляция rate-лимитов `rateLong` по маршрутам и UTF-8 BOM (`EF BB BF`) для всех текстов лицензии установщика.
-- **База V6 Sovereign (из 6.0.0):** сенсоры V6 Anti-Spyware (BYOVD, камера/микрофон/экран/геолокация, персистентность, LSASS), внешний Ed25519-Witness, StyX Egress, Emergency Lockdown, AppContainer ParserCells, нативные ETW/WFP/TPM, 23 исправления VGT-100 и Go `1.26.11`.
+- **Нативная плоскость управления WinAPI (0 периодических запусков PowerShell в простое):** 1-минутная верификация allowlist (`Set-VgtMhxApplicationAllow.ps1`), 10-минутный reconcile и read-only аудит `Audit()` переведены на нативный COM брандмауэра Windows (`INetFwPolicy2`/`INetFwRules`, идемпотентный diff с проверкой read-back + SHA-256, `~50–65 мс`), нативное чтение Registry/SCM/Authenticode-проверенной `MpClient.dll` (`~30–90 мс`, честные `UnverifiedFields`) и квитанции `ProtectionReceipt`. *(Явные действия оператора и 12-часовая синхронизация угроз `Sync-VgtMhxFirewall.ps1` остаются подписанными транзакциями PowerShell.)*
+- **Основа собственного AMSI-провайдера (`src/GeDefense/amsi-provider/` + `internal/amsi/`):** Независимая Rust `cdylib` (`IAntimalwareProvider`, бюджет 45 мс, fail-open) с проверкой токена `LocalSystem` (`S-1-5-18`) и DACL-защищённым Go Named-Pipe брокером (`\\.\pipe\vgt-gedefense-amsi`). *(Пока не входит в активный beta-payload; живая активация ожидает публичной EV-подписи.)*
+- **ETW-Ti, PPL и подготовка ядра (`USER_MODE_ONLY`):** Потребитель `Microsoft-Windows-Threat-Intelligence` (`VGTGeDefenseV6ETW`), API защиты службы PPL (`SERVICE_LAUNCH_PROTECTED_ANTIMALWARE_LIGHT`) и исходники `VgtElam` / `VgtShield.sys` с boot circuit-breaker (сборка драйверов внешне заблокирована до получения WDK, MVI и EV-подписи).
+- **Новый фирменный стиль GeDefense Titan:** Единый новый щит-логотип в системном трее, окне и панели задач Center, веб-интерфейсе (`TITAN 6.3`), нативном установщике, Inno Setup `7.1.1` и всех README.
+- **База 6.1.0 / 6.2.0 в составе:** Anti-Spyware Wave 0–3, Defender Deep Symbiosis (16 Event IDs, Titan Artifact Oracle, `FairScorer`), обратимое сдерживание `NtSuspendProcess` и офлайн-`AGENTS.md`.
 
 ## Для критических сценариев
 
-GeDefense Windows 6.1.0 создан для конечных точек Windows 11, где оператор должен сохранять контроль в изолированных, регулируемых или офлайн-средах: локальная плоскость управления, отсутствие облачной зависимости, проверяемые доказательства, ограниченные ресурсы и явные границы реагирования. Это **не** заявление о полной защите: компрометация ядра/прошивки, вредоносный локальный администратор и полная компрометация цепочки поставок остаются вне границы продукта; сборка самоподписанная и остаётся публичной бетой.
+GeDefense Windows 6.3.0 создан для конечных точек Windows 11, где оператор должен сохранять контроль в изолированных, регулируемых или офлайн-средах: локальная плоскость управления, отсутствие облачной зависимости, проверяемые доказательства, ограниченные ресурсы и явные границы реагирования. Это **не** заявление о полной защите: компрометация ядра/прошивки, вредоносный локальный администратор и полная компрометация цепочки поставок остаются вне границы продукта; сборка самоподписанная и остаётся публичной бетой.
 
 ## Архитектура
 
@@ -147,12 +147,12 @@ VGTGeDefense Windows Service (LocalSystem)     sovereign control plane
 
 ## Установка
 
-1. Скачайте `GeDefense-Setup-Inno-x64-v6.1.0.exe` со [страницы релизов](https://github.com/visiongaiatechnology/gedefensewin/releases).
+1. Скачайте `GeDefense-Setup-Inno-x64-v6.3.0.exe` со [страницы релизов](https://github.com/visiongaiatechnology/gedefensewin/releases).
 2. Измерьте и проверьте артефакт:
 
    ```powershell
-   Get-FileHash -Algorithm SHA256 .\GeDefense-Setup-Inno-x64-v6.1.0.exe
-   Get-AuthenticodeSignature .\GeDefense-Setup-Inno-x64-v6.1.0.exe
+   Get-FileHash -Algorithm SHA256 .\GeDefense-Setup-Inno-x64-v6.3.0.exe
+   Get-AuthenticodeSignature .\GeDefense-Setup-Inno-x64-v6.3.0.exe
    ```
 
    Установщик сейчас **самоподписанный**. `Get-AuthenticodeSignature` сообщает `Valid` только на хостах, которые уже доверяют сертификату VGT; для всех остальных ожидаемое состояние — `NotTrusted`/`UnknownError`. Измеренный SHA-256 должен совпадать с `SHA256SUMS.txt` и sidecar-файлом `.sha256` этого выпуска.

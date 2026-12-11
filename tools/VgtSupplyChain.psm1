@@ -1,4 +1,4 @@
-# STATUS: DIAMANT VGT SUPREME
+﻿# STATUS: DIAMANT VGT SUPREME
 # Shared deterministic supply-chain helpers used by the SBOM, provenance,
 # source-release builder and the local release gate.
 #
@@ -97,6 +97,11 @@ function Test-VgtSourceCandidate {
     $leaf = [IO.Path]::GetFileName($relative)
     if ($leaf -in @('.DS_Store','Thumbs.db')) { return $false }
     if ($relative.StartsWith('src/GeDefense/windows/work/',[StringComparison]::OrdinalIgnoreCase)) { return $false }
+    # Cargo build outputs (Rust provider/driver crates) are regenerable tooling
+    # state, never source content of a distribution artifact.
+    foreach ($part in $parts) {
+        if ([string]::Equals($part,'target',[StringComparison]::OrdinalIgnoreCase)) { return $false }
+    }
     if ($relative.StartsWith('src/GeDefense/windows/cmd/gedefense-installer/bundle/',[StringComparison]::OrdinalIgnoreCase)) { return $false }
     if ($relative -eq 'SOURCE-MANIFEST.sha256') { return $false }
     if ($relative -eq 'FULL_SOURCE_SHA256.txt') { return $false }
@@ -698,3 +703,4 @@ function Assert-VgtSourceArchiveFreshness {
 }
 
 Export-ModuleMember -Function Get-VgtProjectRoot,Read-VgtVersion,Get-VgtRelativePath,Get-VgtPublishedSourceExclusionReason,Test-VgtSourceCandidate,Get-VgtSourceFileList,Get-VgtSourceSnapshot,Get-VgtSha256,Get-VgtSourceTreeDigest,Write-VgtSourceManifest,Get-VgtToolchain,Get-VgtSourceDateEpoch,Get-VgtStableUuid,Write-VgtDeterministicJson,Get-VgtDistributionForbiddenReason,Get-VgtReleaseAssetVersion,Assert-VgtSha256SumsCoverage,Assert-VgtReleaseChannelHygiene,Assert-VgtSourceArchiveFreshness,Get-VgtZipEntryNames,Assert-VgtSourceArchiveExcludesAgentNotes
+

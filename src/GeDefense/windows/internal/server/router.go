@@ -288,5 +288,20 @@ func (s *Server) routes() http.Handler {
 	read("/api/v1/v6/styx/whitelist", s.v6StyxWhitelist)
 	policy("/api/v1/v6/styx/whitelist", s.v6SetStyxWhitelist)
 	policy("/api/v1/v6/mode", s.v6SetMode)
+
+	// Cross-platform Linux 6.3.0 parity routes (GIEF, SBC Fusion, PermitV1, Review, Chameleon).
+	read("/api/v1/gief/capability", s.giefCapabilityHandler)
+	read("/api/v1/v6/posture", s.v6ExtendedPostureHandler)
+	read("/api/v1/v6/isolation", s.v6IsolationHandler)
+	read("/api/v1/xdr/sec-crit", s.xdrSecCritHandler)
+	read("/api/v1/xdr/dns-tunnel", s.xdrDNSTunnelHandler)
+	read("/api/v1/xdr/sbc", s.xdrSBCReport)
+	read("/api/v1/xdr/permits", s.xdrPermitsList)
+	policy("/api/v1/xdr/permits", s.xdrPermitIssue)
+	route(http.MethodDelete, "/api/v1/xdr/permits/{id}", authPolicy, "", s.xdrPermitDelete)
+	read("/api/v1/xdr/review", s.xdrReviewList)
+	operate("/api/v1/xdr/review/{id}/ack", s.xdrReviewAck)
+	route(http.MethodDelete, "/api/v1/xdr/review/{id}", authOperate, "", s.xdrReviewDismiss)
+	read("/api/v1/chameleon/status", s.chameleonStatusHandler)
 	return s.headers(mux)
 }

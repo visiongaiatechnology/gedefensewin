@@ -24,6 +24,8 @@ import (
 	"syscall"
 	"time"
 	"unsafe"
+
+	"github.com/visiongaiatechnology/gedefense/windows/internal/winapi"
 )
 
 const (
@@ -281,7 +283,9 @@ func (c *WindowsSessionController) Locked(ctx context.Context) (bool, error) {
 	return false, nil
 }
 
-// inputDesktopLocked probes the input desktop.
+// inputDesktopLocked probes the input desktop and falls back to WTS session
+// lock telemetry when running inside Session 0 (where OpenInputDesktop fails
+// with ERROR_ACCESS_DENIED regardless of actual interactive lock state).
 func inputDesktopLocked() (bool, error) {
 	desktop, _, callErr := procOpenInputDesktop.Call(0, 0, uintptr(desktopReadObjects))
 	if desktop != 0 {
@@ -289,7 +293,12 @@ func inputDesktopLocked() (bool, error) {
 		return false, nil
 	}
 	if errno, ok := callErr.(syscall.Errno); ok && errno == syscall.ERROR_ACCESS_DENIED {
-		return true, nil
+		if locked, state, wtsErr := winapi.WorkstationLockState(); state != winapi.WorkstationStateUnavailable {
+			return locked, nil
+		} else if wtsErr != nil {
+			return false, fmt.Errorf("input desktop access denied and WTS probe failed: %w", wtsErr)
+		}
+		return false, lastWindowsError("OpenInputDesktop", callErr)
 	}
 	return false, lastWindowsError("OpenInputDesktop", callErr)
 }

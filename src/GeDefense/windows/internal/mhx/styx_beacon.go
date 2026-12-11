@@ -349,7 +349,7 @@ func (e *StyxBeaconEngine) observeLocked(sample StyxFlowSample, now time.Time) (
 		aggregate.AddRxBytes(sample.RxBytes)
 	}
 	aggregate.LastSeen = now
-	if e.dnsObservation && e.resolverMatchesLocked(aggregate.Key.RemoteIP) {
+	if e.dnsObservation && (sample.DNSSeen || e.resolverMatchesLocked(aggregate.Key.RemoteIP)) {
 		aggregate.DNSSeen = true
 	}
 	return e.evaluateLocked(aggregate, now)

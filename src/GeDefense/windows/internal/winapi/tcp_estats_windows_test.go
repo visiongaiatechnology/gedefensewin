@@ -55,7 +55,9 @@ func TestTCPEstatsStructureLayout(t *testing.T) {
 
 	latestOffsets := map[string]struct{ got, want uintptr }{
 		"DataBytesOut":      {unsafe.Offsetof(tcpEstatsDataRODv0{}.DataBytesOut), 0},
-		"DataBytesIn":       {unsafe.Offsetof(tcpEstatsDataRODv0{}.DataBytesIn), 8},
+		"DataSegsOut":       {unsafe.Offsetof(tcpEstatsDataRODv0{}.DataSegsOut), 8},
+		"DataBytesIn":       {unsafe.Offsetof(tcpEstatsDataRODv0{}.DataBytesIn), 16},
+		"DataSegsIn":        {unsafe.Offsetof(tcpEstatsDataRODv0{}.DataSegsIn), 24},
 		"SoftErrors":        {unsafe.Offsetof(tcpEstatsDataRODv0{}.SoftErrors), 48},
 		"SoftErrorReason":   {unsafe.Offsetof(tcpEstatsDataRODv0{}.SoftErrorReason), 52},
 		"SndUna":            {unsafe.Offsetof(tcpEstatsDataRODv0{}.SndUna), 56},

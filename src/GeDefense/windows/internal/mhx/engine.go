@@ -70,39 +70,47 @@ type Engine struct {
 	policyGate                 chan struct{}
 	protectionHealth           string
 	protectionVerifiedUTC      time.Time
-	threatEnforcement          ThreatEnforcementStatus
-	kineticRuntime             kineticRuntimeState
-	intelligenceWake           chan struct{}
-	policySettings             atomic.Pointer[PolicySettings]
-	policySettingsSource       string
-	policySettingsWarning      string
-	policySettingsUpdatedUTC   time.Time
-	policySettingsPersisted    bool
-	notifications              []Notification
-	defenderMu                 sync.Mutex
-	defenderCache              DefenderTelemetry
-	defenderCacheAt            time.Time
-	defenderProbe              defenderProbeFunc
-	terminate                  func(ProcessEvent) error
-	sentinelStore              *SentinelStore
-	amsiOffset                 uintptr
-	sentinelLogMu              sync.Mutex
-	sentinelLogAt              map[string]time.Time
-	threatHits                 map[uint32]time.Time
-	defenderHits               map[uint32]time.Time
-	titanHits                  map[uint32]time.Time
-	symbiosis                  DefenderSymbiosisStatus
-	lastTamperHealUTC          time.Time
-	defenderOracle             defenderOracleFunc
-	containments               []ContainmentRecord
-	containmentExec            containmentExecutor
-	styx                       *StyxBeaconEngine
-	styxCollector              *StyxCollector
-	styxIncidents              []StyxIncident
-	styxEnforceMu              sync.Mutex
-	styxWFP                    styxEnforcer
-	styxDesiredMode            string
-	styxWhitelist              []string
+	// protectionReceiptUTCMode/UTC plus defenderConfigEventUTC drive the native
+	// reconciliation: the signed transaction runs only when the native read-back
+	// cannot prove the complete desired state.
+	protectionReceiptMode    string
+	protectionReceiptUTC     time.Time
+	defenderConfigEventUTC   time.Time
+	threatEnforcement        ThreatEnforcementStatus
+	threatEnforceMu          sync.Mutex
+	kineticRuntime           kineticRuntimeState
+	intelligenceWake         chan struct{}
+	policySettings           atomic.Pointer[PolicySettings]
+	policySettingsSource     string
+	policySettingsWarning    string
+	policySettingsUpdatedUTC time.Time
+	policySettingsPersisted  bool
+	notifications            []Notification
+	defenderMu               sync.Mutex
+	defenderCache            DefenderTelemetry
+	defenderCacheAt          time.Time
+	defenderProbe            defenderProbeFunc
+	terminate                func(ProcessEvent) error
+	sentinelStore            *SentinelStore
+	amsiOffset               uintptr
+	sentinelLogMu            sync.Mutex
+	sentinelLogAt            map[string]time.Time
+	threatHits               map[uint32]time.Time
+	defenderHits             map[uint32]time.Time
+	titanHits                map[uint32]time.Time
+	symbiosis                DefenderSymbiosisStatus
+	lastTamperHealUTC        time.Time
+	defenderOracle           defenderOracleFunc
+	containments             []ContainmentRecord
+	containmentExec          containmentExecutor
+	styx                     *StyxBeaconEngine
+	styxCollector            *StyxCollector
+	styxIncidents            []StyxIncident
+	styxEnforceMu            sync.Mutex
+	styxWFP                  styxEnforcer
+	styxDesiredMode          string
+	styxWhitelist            []string
+	dnsTunnel                *DNSTunnelDetector
 }
 
 func NewEngine(root, protectionScript, firewallScript, allowScript, denyScript, appControlScript, operationRoot string, ledger *evidence.Ledger) (*Engine, error) {
@@ -129,7 +137,7 @@ func NewEngine(root, protectionScript, firewallScript, allowScript, denyScript, 
 		_ = ledger.Append("sentinel.unavailable", "Sentinel store could not be opened; Killerdom, Paranoia, strict lineage, AMSI shield and Ghost Mode are DISABLED until repaired", sentinelErr.Error())
 	}
 	amsiOffset := getAmsiScanBufferOffset()
-	engine := &Engine{root: root, ledger: ledger, feeds: feeds, protection: protection, evaluator: Evaluator{}, kineticMonitor: kinetic.NewMonitor(), trafficMonitor: traffic.NewSampler(), analyses: make([]Analysis, 0, maximumAnalyses), networkFindings: make([]NetworkFinding, 0, maximumNetworkFindings), attackStories: make([]AttackStory, 0, maximumAttackStories), recentProcesses: make(map[uint32]recentProcess, 256), mode: "guarded", telemetry: "STARTING", protectionHealth: "STARTING", threatEnforcement: ThreatEnforcementStatus{State: "UNVERIFIED"}, intelligenceWake: make(chan struct{}, 1), sentinelStore: sentinelStore, amsiOffset: amsiOffset}
+	engine := &Engine{root: root, ledger: ledger, feeds: feeds, protection: protection, evaluator: Evaluator{}, kineticMonitor: kinetic.NewMonitor(), trafficMonitor: traffic.NewSampler(), analyses: make([]Analysis, 0, maximumAnalyses), networkFindings: make([]NetworkFinding, 0, maximumNetworkFindings), attackStories: make([]AttackStory, 0, maximumAttackStories), recentProcesses: make(map[uint32]recentProcess, 256), mode: "guarded", telemetry: "STARTING", protectionHealth: "STARTING", threatEnforcement: ThreatEnforcementStatus{State: "UNVERIFIED"}, intelligenceWake: make(chan struct{}, 1), sentinelStore: sentinelStore, amsiOffset: amsiOffset, dnsTunnel: NewDNSTunnelDetector()}
 	_ = engine.loadMode()
 	engine.loadKineticState()
 	engine.loadPolicySettings()
@@ -271,7 +279,7 @@ func (e *Engine) initializeAppControlStatus(ctx context.Context) {
 		return
 	}
 	defer e.releasePolicy()
-	result, err := e.protection.ApplyAppControl(probe, "Status")
+	result, err := e.nativeAppControlStatus(probe)
 	if err != nil {
 		_ = e.ledger.Append("mhx.appcontrol", "status", "unavailable")
 		return
@@ -376,6 +384,17 @@ func (e *Engine) evaluate(event ProcessEvent) {
 				detection := fmt.Sprintf("KILLERDOM AMSI SHIELD: %s (PID %d) hat manipulierten AMSI-Speicher", event.Image, event.PID)
 				e.strikeAndRecord(event, "killerdom.amsi", detection, "Killerdom Memory Evasion", SeverityCritical)
 				return
+			}
+		}
+
+		// 3b. Track-A Deep Memory Integrity Inspection (QueryWorkingSetEx CoW, ETW stub tamper, unbacked threads)
+		if cfg.AmsiShieldEnforced && !systemApp && !isAllowed && event.PID > 4 && !event.CreationUTC.IsZero() && IsTargetLotL(event.Image) {
+			if memRep, mErr := InspectProcessMemoryIntegrity(event.PID, event.CreationUTC.UnixNano(), event.ImagePath); mErr == nil {
+				if memRep.ETWTamperDetected || (memRep.NtdllUnsharedPages >= 2 && memRep.UnbackedThreadCount > 0) {
+					detection := fmt.Sprintf("MEMORY TAMPER [%s PID %d]: %s", event.Image, event.PID, strings.Join(memRep.Signals, ", "))
+					e.strikeAndRecord(event, "killerdom.memory_tamper", detection, "Memory Evasion / Unhooking", SeverityCritical)
+					return
+				}
 			}
 		}
 

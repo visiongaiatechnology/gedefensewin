@@ -6,6 +6,8 @@ package winframe
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
 	"syscall"
 	"unsafe"
@@ -52,6 +54,8 @@ var (
 	dispatchMessage     = user32.NewProc("DispatchMessageW")
 	postQuit            = user32.NewProc("PostQuitMessage")
 	postMessage         = user32.NewProc("PostMessageW")
+	loadImage           = user32.NewProc("LoadImageW")
+	destroyIcon         = user32.NewProc("DestroyIcon")
 	setParent           = user32.NewProc("SetParent")
 	getParent           = user32.NewProc("GetParent")
 	getStyle            = user32.NewProc("GetWindowLongW")
@@ -241,6 +245,24 @@ func (s *hostState) windowProc(hwnd uintptr, msg uint32, wp uintptr, lp unsafe.P
 	return result
 }
 
+func loadCenterIcon() uintptr {
+	programData := os.Getenv("ProgramData")
+	if programData == "" || !filepath.IsAbs(programData) {
+		return 0
+	}
+	path := filepath.Join(filepath.Clean(programData), "VGT", "Branding", "gedefense.ico")
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		return 0
+	}
+	iconPtr, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		return 0
+	}
+	icon, _, _ := loadImage.Call(0, uintptr(unsafe.Pointer(iconPtr)), 1, 0, 0, 0x0010|0x0040)
+	return icon
+}
+
 // Run owns all host state and its message loop on one OS thread.
 func Run(ready func(winapi.Handle)) (err error) {
 	if ready == nil {
@@ -283,7 +305,14 @@ func Run(ready func(winapi.Handle)) (err error) {
 	}()
 	state := &hostState{}
 	callback := syscall.NewCallback(state.windowProc)
-	wc := windowClass{Size: uint32(unsafe.Sizeof(windowClass{})), Procedure: callback, Instance: instance, Name: className, Background: brush}
+	iconHandle := loadCenterIcon()
+	if iconHandle != 0 {
+		defer func() {
+			r, _, e := destroyIcon.Call(iconHandle)
+			err = errors.Join(err, winapi.CheckBOOL("DestroyIcon(host)", r, e))
+		}()
+	}
+	wc := windowClass{Size: uint32(unsafe.Sizeof(windowClass{})), Procedure: callback, Instance: instance, Icon: iconHandle, Name: className, Background: brush, SmallIcon: iconHandle}
 	atom, _, callErr := procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
 	if atom == 0 {
 		return fmt.Errorf("register host: %w", callErr)

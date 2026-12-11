@@ -10,9 +10,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/visiongaiatechnology/gedefense/windows/internal/amsi"
+	"github.com/visiongaiatechnology/gedefense/windows/internal/amsi/evaluator"
 	"github.com/visiongaiatechnology/gedefense/windows/internal/audit"
 	"github.com/visiongaiatechnology/gedefense/windows/internal/evidence"
 	"github.com/visiongaiatechnology/gedefense/windows/internal/hardening"
@@ -22,6 +25,7 @@ import (
 	"github.com/visiongaiatechnology/gedefense/windows/internal/security"
 	webserver "github.com/visiongaiatechnology/gedefense/windows/internal/server"
 	"github.com/visiongaiatechnology/gedefense/windows/internal/settings"
+	"github.com/visiongaiatechnology/gedefense/windows/internal/spyware"
 	"github.com/visiongaiatechnology/gedefense/windows/internal/startup"
 	"github.com/visiongaiatechnology/gedefense/windows/internal/titan"
 	"github.com/visiongaiatechnology/gedefense/windows/internal/xdr"
@@ -36,6 +40,11 @@ type App struct {
 	titan     *titan.Engine
 	v6        *v6Runtime
 	ledger    *evidence.Ledger
+	// amsi is the in-process AMSI provider broker. A nil broker or a failed
+	// Start is fail-open for provider hosts but is reported honestly through
+	// AMSIStatus; it is never silently presented as protected.
+	amsi        *amsi.Broker
+	amsiInitErr error
 }
 
 func New(root, version string) (*App, error) {
@@ -81,6 +90,15 @@ func New(root, version string) (*App, error) {
 		return nil, fmt.Errorf("startup state: %w", err)
 	}
 	v6 := newV6Runtime(root, dataRoot, version, ledger)
+	v6.SetCapabilityAllowlist(mhxEngine.IsPathAllowlisted)
+	v6.SetDNSObserver(mhxEngine.RecordStyxDNSAttribution)
+	v6.SetSpywareEnforcer(func(finding spyware.Finding) (string, bool) {
+		imagePath := extractSpywareTargetPath(finding)
+		if imagePath == "" {
+			return "ACTIVE_ALERT_ONLY", false
+		}
+		return mhxEngine.ContainSpywareImage(imagePath, finding.Title)
+	})
 	settingsService, err := settings.OpenWithOptions(settings.Options{
 		Path:     filepath.Join(dataRoot, "settings.json"),
 		Evidence: ledger,
@@ -93,8 +111,19 @@ func New(root, version string) (*App, error) {
 	v6.Restore(v6ConfigFromValues(snapshot.Values[settings.SectionV6]))
 	_ = mhxEngine.RestoreStyxWhitelist(styxWhitelistFromValues(snapshot.Values[settings.SectionV6]))
 	_ = mhxEngine.RestoreStyxMode(styxModeFromValues(snapshot.Values[settings.SectionV6]))
+	// AMSI provider broker: constructed last so no earlier New failure path can
+	// leak its pipe resources. Construction performs no I/O; a configuration
+	// problem is visible in AMSIStatus while provider hosts stay fail-open.
+	// mhx does not import amsi; this adapter is the only coupling direction.
+	amsiBroker, amsiErr := amsi.New(amsi.Config{
+		Evaluator: evaluator.Chain(evaluator.NewContentEvaluator(), mhxAMSIAdapter{}),
+		Observer:  amsiObserver{ledger: ledger},
+	})
+	if amsiErr != nil {
+		log.Printf("AMSI provider broker unavailable (hosts fail open): %v", amsiErr)
+	}
 	handler := webserver.NewWithV6(version, token, engine, auditEngine, xdrEngine, mhxEngine, integrityEngine, ledger, startupState, settingsService, titanEngine, v6)
-	return &App{monitor: monitor.New(engine, ledger, 5*time.Minute), mhx: mhxEngine, integrity: integrityEngine, hardening: engine, titan: titanEngine, v6: v6, ledger: ledger, server: &http.Server{
+	return &App{monitor: monitor.New(engine, ledger, 5*time.Minute), mhx: mhxEngine, integrity: integrityEngine, hardening: engine, titan: titanEngine, v6: v6, ledger: ledger, amsi: amsiBroker, amsiInitErr: amsiErr, server: &http.Server{
 		Addr:              "127.0.0.1:17831",
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
@@ -175,6 +204,13 @@ func (a *App) RunWithReady(stop <-chan struct{}, ready func()) error {
 	go func() { defer workers.Done(); a.supervise("integrity", a.integrity.Run, internalStop) }()
 	go func() { defer workers.Done(); a.supervise("titan", a.titan.Run, internalStop) }()
 	go func() { defer workers.Done(); a.supervise("v6", a.v6.Run, internalStop) }()
+	// The AMSI pipe starts only after the control-plane listener bound. A start
+	// failure leaves provider hosts fail-open and is recorded in AMSIStatus.
+	if a.amsi != nil {
+		if err := a.amsi.Start(); err != nil {
+			log.Printf("AMSI provider broker failed to start (hosts fail open): %v", err)
+		}
+	}
 
 	serverErr := make(chan error, 1)
 	go func() { serverErr <- a.server.Serve(listener) }()
@@ -211,10 +247,80 @@ func (a *App) RunWithReady(stop <-chan struct{}, ready func()) error {
 	if closeErr := a.v6.Close(); closeErr != nil && result == nil {
 		result = closeErr
 	}
+	if a.amsi != nil {
+		if closeErr := a.amsi.Close(); closeErr != nil && result == nil {
+			result = closeErr
+		}
+	}
 	if closeErr := a.titan.Close(); closeErr != nil && result == nil {
 		result = closeErr
 	}
 	return result
+}
+
+// AMSIStatus reports the AMSI provider broker health. Status.Started is false
+// when the pipe is not listening, so the UI can show missing AMSI coverage
+// instead of a false protected claim; provider hosts always fail open.
+func (a *App) AMSIStatus() amsi.Snapshot {
+	if a == nil {
+		return amsi.Snapshot{Enabled: false, Error: "AMSI broker unavailable"}
+	}
+	if a.amsi == nil {
+		snapshot := amsi.Snapshot{Enabled: false, Error: "AMSI broker unavailable"}
+		if a.amsiInitErr != nil {
+			snapshot.Error = a.amsiInitErr.Error()
+		}
+		return snapshot
+	}
+	return a.amsi.Snapshot()
+}
+
+// mhxAMSIAdapter reuses the mhx behaviour-token and encoded-command analyser
+// for AMSI snippets without creating an import cycle (mhx never imports amsi;
+// app wires the dependency). The snippet is presented as a command line because
+// the mhx normaliser is content-shaped. Only blocks with mhx.ResponseAuthority
+// are propagated: a lone command-line-style token inside script text is not
+// enough evidence to abort a host script.
+type mhxAMSIAdapter struct{}
+
+func (mhxAMSIAdapter) Evaluate(ctx context.Context, request amsi.Request) (amsi.Decision, error) {
+	if err := ctx.Err(); err != nil {
+		return amsi.Decision{}, err
+	}
+	analysis := (mhx.Evaluator{}).Analyze(mhx.ProcessEvent{
+		TimestampUTC: request.ReceivedUTC,
+		PID:          request.ClientPID,
+		Image:        "powershell.exe",
+		CommandLine:  string(request.Content),
+	})
+	if analysis.Disposition != mhx.DispositionBlock || !analysis.ResponseAuthority {
+		return amsi.Decision{}, nil
+	}
+	return amsi.Decision{
+		Block:           true,
+		Reason:          "mhx:" + analysis.Classification,
+		Signals:         analysis.Signals,
+		Categories:      analysis.SignalCategories,
+		ConfidenceBasis: analysis.ConfidenceBasis,
+	}, nil
+}
+
+// amsiObserver appends blocked-scan evidence to the authenticated ledger. It is
+// called from the broker's bounded observer goroutine, never in the scan path.
+type amsiObserver struct {
+	ledger *evidence.Ledger
+}
+
+func (observer amsiObserver) Observe(result amsi.Result) {
+	if observer.ledger == nil {
+		return
+	}
+	detail := fmt.Sprintf("pid=%d session=%d snippet=%d truncated=%t sha256=%s reason=%s signals=%s",
+		result.ClientPID, result.SessionID, result.SnippetBytes, result.Truncated,
+		result.ContentSHA256, result.DecisionReason, strings.Join(result.Signals, ","))
+	if err := observer.ledger.Append("amsi.provider", "scan.blocked", detail); err != nil {
+		log.Printf("AMSI evidence append failed: %v", err)
+	}
 }
 
 // Close releases background engines and ledger locks held by App.
@@ -225,6 +331,11 @@ func (a *App) Close() error {
 	var firstErr error
 	if a.v6 != nil {
 		if err := a.v6.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	if a.amsi != nil {
+		if err := a.amsi.Close(); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}

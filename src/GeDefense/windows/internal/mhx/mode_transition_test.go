@@ -65,7 +65,7 @@ func TestSetModeRollsBackPartialSovereignTransition(t *testing.T) {
 	if engine.Mode() != "guarded" {
 		t.Fatalf("mode changed after failed transition: %q", engine.Mode())
 	}
-	want := []string{"app:Enforce", "mode:sovereign", "mode:guarded", "app:Audit", "app:Status"}
+	want := []string{"app:Enforce", "mode:sovereign", "mode:guarded", "app:Audit"}
 	if !reflect.DeepEqual(controller.calls, want) {
 		t.Fatalf("transition calls = %#v, want %#v", controller.calls, want)
 	}

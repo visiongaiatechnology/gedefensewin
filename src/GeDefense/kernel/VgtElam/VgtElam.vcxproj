@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  STATUS: PLATIN VGT SUPREME
+  VgtElam.vcxproj - WDK project for the minimal VGT GeDefense ELAM driver.
+
+  Authoritative requirements: Visual Studio 2022/2026 with the "Windows Driver"
+  workload plus Windows SDK 10.0.26100.0 and WDK 10.0.26100.0 (kernel headers
+  under "%ProgramFiles(x86)%\Windows Kits\10\Include\10.0.26100.0\km").
+
+  On this host the WDK is NOT installed, therefore the build is BLOCKED and
+  build/VgtBuildKernel.ps1 reports that instead of pretending success. When the
+  WDK is installed, the VS "Windows Driver" templates may regenerate the
+  Extension imports below; they are kept explicit here so the project is
+  reviewable without the tooling.
+-->
+<Project DefaultTargets="Build" ToolsVersion="Current" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{6E1F4B2A-9C3D-4A57-B1E8-2F7D6C0A5B93}</ProjectGuid>
+    <RootNamespace>VgtElam</RootNamespace>
+    <MinimumVisualStudioVersion>17.0</MinimumVisualStudioVersion>
+    <TargetVersion>Windows10</TargetVersion>
+    <DriverType>WDM</DriverType>
+    <ConfigurationType>Driver</ConfigurationType>
+    <DriverTargetPlatform>Desktop</DriverTargetPlatform>
+  </PropertyGroup>
+
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <Import Project="$(WDKContentRoot)\build\WindowsDriver.Default.props" Condition="Exists('$(WDKContentRoot)\build\WindowsDriver.Default.props')" />
+
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Driver</ConfigurationType>
+    <DriverType>WDM</DriverType>
+    <TargetVersion>Windows10</TargetVersion>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Debug'">true</UseDebugLibraries>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Release'">false</UseDebugLibraries>
+    <PlatformToolset>WindowsKernelModeDriver10.0</PlatformToolset>
+  </PropertyGroup>
+
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="Exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+    <Import Project="$(WDKContentRoot)\build\WindowsDriver.Common.props" Condition="Exists('$(WDKContentRoot)\build\WindowsDriver.Common.props')" />
+  </ImportGroup>
+
+  <PropertyGroup>
+    <OutDir>$(SolutionDir)bin\$(Platform)\$(Configuration)\</OutDir>
+    <IntDir>$(SolutionDir)obj\$(Platform)\$(Configuration)\$(ProjectName)\</IntDir>
+    <TargetName>VgtElam</TargetName>
+  </PropertyGroup>
+
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <WarningLevel>Level4</WarningLevel>
+      <TreatWarningAsError>true</TreatWarningAsError>
+      <PreprocessorDefinitions>WIN32=1;_WIN64=1;NT=1;_AMD64_=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(IntDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <ExceptionHandling>false</ExceptionHandling>
+      <BufferSecurityCheck>false</BufferSecurityCheck>
+      <ControlFlowGuard>Guard</ControlFlowGuard>
+      <SpectreMitigation>Spectre</SpectreMitigation>
+    </ClCompile>
+    <Link>
+      <AdditionalDependencies>ntoskrnl.lib;wdm.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <EntryPointSymbol>GsDriverEntry</EntryPointSymbol>
+      <SubSystem>Native</SubSystem>
+      <Driver>Driver</Driver>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+    </Link>
+    <ResourceCompile>
+      <PreprocessorDefinitions>%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ResourceCompile>
+    <Inf>
+      <SpecifyDriverVerDirective>false</SpecifyDriverVerDirective>
+    </Inf>
+  </ItemDefinitionGroup>
+
+  <ItemGroup>
+    <ClCompile Include="VgtElam.c" />
+    <ClCompile Include="VgtElamBootScore.c" />
+    <ClCompile Include="VgtElamTelemetry.c" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="VgtElam.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="VgtElam.rc" />
+  </ItemGroup>
+  <ItemGroup>
+    <Inf Include="VgtElam.inf" />
+  </ItemGroup>
+
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets">
+    <Import Project="$(WDKContentRoot)\build\WindowsDriver.Common.targets" Condition="Exists('$(WDKContentRoot)\build\WindowsDriver.Common.targets')" />
+  </ImportGroup>
+</Project>

@@ -238,3 +238,77 @@ func TestStyxWhitelistReleasesWFPBlockAndUnblocksApp(t *testing.T) {
 		t.Fatalf("expected stored incident marked whitelisted, got %+v", latest)
 	}
 }
+
+func TestStyxSignedAndSentinelAllowlistedBinariesNeverBlockGlobally(t *testing.T) {
+	engine := newWiredStyxEngine(t)
+	enforcer := &fakeStyxEnforcer{}
+	engine.styxEnforceMu.Lock()
+	engine.styxWFP = enforcer
+	engine.styxEnforceMu.Unlock()
+
+	if _, err := engine.SetStyxMode(context.Background(), StyxModeEnforce); err != nil {
+		t.Fatalf("SetStyxMode enforce: %v", err)
+	}
+	syncBefore := enforcer.syncCalls
+
+	// A genuine Windows catalog/Authenticode signed system binary (svchost.exe)
+	// triggering BEACON_PERIODICITY + DIRECT_IP_NO_DNS must NEVER block its
+	// remote CDN/Cloud IP globally in WFP.
+	signedInc := StyxIncident{
+		ID:          "INC-STYX-SIGNED-1",
+		PID:         4444,
+		Process:     "svchost.exe",
+		ProcessPath: `C:\Windows\System32\svchost.exe`,
+		Remote:      "104.16.132.229:443",
+		EventType:   StyxBeaconEventPeriodicity,
+		Signals:     []string{StyxBeaconEventPeriodicity, StyxBeaconEventDirectIP},
+		RuleIDs:     []string{StyxBeaconRulePeriodicity, StyxBeaconRuleDirectIP},
+		Score:       250,
+		Decision:    StyxDecisionContain,
+	}
+	engine.enforceStyxIncident(context.Background(), &signedInc)
+	engine.recordStyxIncident(signedInc)
+	if signedInc.Action != "signed-observe" {
+		t.Fatalf("expected signed binary action=signed-observe, got %q (%s)", signedInc.Action, signedInc.Outcome)
+	}
+	if enforcer.syncCalls != syncBefore || len(engine.StyxBlockedTargets()) != 0 {
+		t.Fatalf("signed binary must not install WFP block: syncDelta=%d blocked=%v", enforcer.syncCalls-syncBefore, engine.StyxBlockedTargets())
+	}
+}
+
+func TestStyxSentinelAllowlistExemptsAppEvenOnAsymmetry(t *testing.T) {
+	store, err := OpenSentinelStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("OpenSentinelStore: %v", err)
+	}
+	engine := newWiredStyxEngine(t)
+	engine.sentinelStore = store
+	enforcer := &fakeStyxEnforcer{}
+	engine.styxEnforceMu.Lock()
+	engine.styxWFP = enforcer
+	engine.styxEnforceMu.Unlock()
+
+	if _, err := engine.SetStyxMode(context.Background(), StyxModeEnforce); err != nil {
+		t.Fatalf("SetStyxMode enforce: %v", err)
+	}
+	syncBefore := enforcer.syncCalls
+	chromeInc := StyxIncident{
+		ID:          "INC-STYX-CHROME-1",
+		PID:         9901,
+		Process:     "chrome.exe",
+		ProcessPath: `C:\Program Files\Google\Chrome\Application\chrome.exe`,
+		Remote:      "142.250.185.10:443",
+		EventType:   StyxBeaconEventAsymmetry,
+		Signals:     []string{StyxBeaconEventAsymmetry, StyxBeaconEventDirectIP},
+		RuleIDs:     []string{StyxBeaconRuleAsymmetry, StyxBeaconRuleDirectIP},
+		Score:       250,
+		Decision:    StyxDecisionContain,
+	}
+	engine.enforceStyxIncident(context.Background(), &chromeInc)
+	if chromeInc.Action != "whitelisted" || !chromeInc.Whitelisted {
+		t.Fatalf("expected Sentinel default chrome.exe exempted as whitelisted, got %+v", chromeInc)
+	}
+	if enforcer.syncCalls != syncBefore || len(engine.StyxBlockedTargets()) != 0 {
+		t.Fatalf("allowlisted chrome.exe triggered WFP block: blocked=%v", engine.StyxBlockedTargets())
+	}
+}

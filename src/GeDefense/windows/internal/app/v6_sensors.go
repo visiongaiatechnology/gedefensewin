@@ -14,11 +14,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/visiongaiatechnology/gedefense/windows/internal/evidence"
 	"github.com/visiongaiatechnology/gedefense/windows/internal/evidence/secretfs"
 	"github.com/visiongaiatechnology/gedefense/windows/internal/spyware"
+	"github.com/visiongaiatechnology/gedefense/windows/internal/winapi"
 	"github.com/visiongaiatechnology/gedefense/windows/internal/witness"
 )
 
@@ -74,12 +77,17 @@ func (a evidenceWitnessLedgerAdapter) WitnessLedgerHead(ctx context.Context) (wi
 }
 
 func newV6SpywareEngine(ledger *evidence.Ledger) *spyware.Engine {
+	return newV6SpywareEngineWithAllowlist(ledger, nil)
+}
+
+func newV6SpywareEngineWithAllowlist(ledger *evidence.Ledger, capabilityAllowed func(string) bool) *spyware.Engine {
 	return spyware.NewHostEngine(spyware.Settings{
-		Enabled:     true,
-		BYOVD:       true,
-		Capability:  true,
-		Persistence: true,
-		LSASS:       true,
+		Enabled:           true,
+		BYOVD:             true,
+		Capability:        true,
+		Persistence:       true,
+		LSASS:             true,
+		CapabilityAllowed: capabilityAllowed,
 	}, ledger)
 }
 
@@ -218,6 +226,16 @@ func decodeEd25519PublicKey(raw string) (ed25519.PublicKey, error) {
 func (r *v6Runtime) runCapabilitySensor(ctx context.Context) {
 	ticker := time.NewTicker(v6CapabilityPollInterval)
 	defer ticker.Stop()
+
+	watchCh := make(chan struct{}, 1)
+	var watcherWG sync.WaitGroup
+	watcherWG.Add(1)
+	go func() {
+		defer watcherWG.Done()
+		watchHostCapabilityConsentStore(ctx, watchCh)
+	}()
+	defer watcherWG.Wait()
+
 	for {
 		cfg := r.effectiveConfig()
 		if cfg.SpywareEnabled && cfg.Capability {
@@ -235,12 +253,53 @@ func (r *v6Runtime) runCapabilitySensor(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-watchCh:
 		case <-ticker.C:
 		}
 	}
 }
 
+// watchHostCapabilityConsentStore arms native RegNotifyChangeKeyValue events on
+// HKLM CapabilityAccessManager\ConsentStore so changes trigger immediate scans.
+// If the registry path does not yet exist, it backs off via v6RegistryWatchRetry.
+func watchHostCapabilityConsentStore(ctx context.Context, wake chan<- struct{}) {
+	const consentRoot = `SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore`
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		err := spyware.WatchRegistryKey(syscall.HKEY_LOCAL_MACHINE, consentRoot, ctx.Done())
+		if ctx.Err() != nil {
+			return
+		}
+		if err == nil {
+			select {
+			case wake <- struct{}{}:
+			default:
+			}
+			continue
+		}
+		timer := time.NewTimer(v6RegistryWatchRetry)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
+
 func (r *v6Runtime) runDriverSensor(ctx context.Context) {
+	// Baseline-check TPM PCR[7] & WBCL digests once at sensor startup to catch
+	// offline FinSpy/UEFI ESP tampering before runtime scans loop.
+	if r.dataRoot != "" {
+		bootBaselinePath := filepath.Join(r.dataRoot, "boot-baseline.json")
+		posture, _ := winapi.MeasureBootPosture()
+		if drifted, driftReason, bErr := winapi.VerifyAndSaveBootBaseline(bootBaselinePath, posture); bErr == nil && drifted && r.ledger != nil {
+			_ = r.ledger.Append("v6.boot.drift", driftReason, posture.Digest)
+		}
+	}
+
 	ticker := time.NewTicker(v6DriverScanInterval)
 	defer ticker.Stop()
 	for {
@@ -248,13 +307,41 @@ func (r *v6Runtime) runDriverSensor(ctx context.Context) {
 		if cfg.SpywareEnabled && cfg.BYOVD {
 			services, err := readHostDriverServices()
 			posture, _ := readHostSecurityPosture()
+			// Merge live EnumDeviceDrivers RAM images so hit-and-run BYOVD drivers
+			// whose registry keys were deleted still enter ClassifyDriverService.
+			if loaded, ramErr := winapi.EnumerateLoadedDeviceDrivers(); ramErr == nil && len(loaded) > 0 {
+				knownPaths := make(map[string]struct{}, len(services))
+				for _, svc := range services {
+					if svc.ImagePath != "" {
+						knownPaths[strings.ToLower(svc.ImagePath)] = struct{}{}
+					}
+				}
+				for _, drv := range loaded {
+					resolvedPath := resolveLoadedDriverDiskPath(drv.ImagePath)
+					key := strings.ToLower(resolvedPath)
+					if _, exists := knownPaths[key]; exists {
+						continue
+					}
+					knownPaths[key] = struct{}{}
+					services = append(services, spyware.DriverService{
+						Name:      filepath.Base(drv.ImagePath) + "(ram)",
+						ImagePath: resolvedPath,
+						Type:      1,
+					})
+				}
+			}
 			r.noteSensorProblem("driver", err)
 			if r.spyware != nil {
 				for _, svc := range services {
 					if ctx.Err() != nil {
 						return
 					}
-					r.spyware.HandleDriverService(svc, posture)
+					finding := r.spyware.HandleDriverService(svc, posture)
+					if finding != nil && svc.ImagePath != "" {
+						if imps, impErr := winapi.InspectDriverPEImports(svc.ImagePath); impErr == nil && len(imps) > 0 && r.ledger != nil {
+							_ = r.ledger.Append("v6.byovd.imports", svc.Name, strings.Join(imps, ","))
+						}
+					}
 				}
 				r.spyware.MarkScan(time.Now().UTC())
 			}
@@ -267,6 +354,38 @@ func (r *v6Runtime) runDriverSensor(ctx context.Context) {
 		case <-ticker.C:
 		}
 	}
+}
+
+// resolveLoadedDriverDiskPath resolves virtual Windows crash-dump memory driver
+// clones (e.g. dump_stornvme.sys, dump_dumpfve.sys, dump_veracrypt.sys) back
+// to their real signed driver file on disk when the virtual dump_ name does
+// not exist as a physical file.
+func resolveLoadedDriverDiskPath(imagePath string) string {
+	clean := filepath.Clean(strings.TrimSpace(imagePath))
+	if clean == "" {
+		return clean
+	}
+	if _, err := os.Stat(clean); err == nil {
+		return clean
+	}
+	dir := filepath.Dir(clean)
+	base := filepath.Base(clean)
+	lowerBase := strings.ToLower(base)
+	if !strings.HasPrefix(lowerBase, "dump_") {
+		return clean
+	}
+	stripped := base[len("dump_"):]
+	candidates := []string{stripped}
+	if strings.HasPrefix(strings.ToLower(stripped), "dump") && len(stripped) > 4 {
+		candidates = append(candidates, stripped[len("dump"):])
+	}
+	for _, cand := range candidates {
+		probe := filepath.Join(dir, cand)
+		if info, err := os.Stat(probe); err == nil && info.Mode().IsRegular() {
+			return probe
+		}
+	}
+	return clean
 }
 
 func (r *v6Runtime) runPersistenceSensor(ctx context.Context) {

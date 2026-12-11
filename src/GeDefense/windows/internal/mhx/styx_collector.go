@@ -121,6 +121,8 @@ type StyxCollector struct {
 	maxConnections  int
 	previous        map[FlowKey]styxFlowCounters
 	enabled         map[FlowKey]struct{}
+	dnsAttributed   map[int]time.Time
+	dnsPaths        map[string]time.Time
 	programs        map[string]*styxTrackedProgram
 	counters        StyxCollectorStatus
 }
@@ -339,6 +341,7 @@ func (c *StyxCollector) Poll(ctx context.Context) ([]StyxFlowSample, error) {
 			RxBytes:                rxDelta,
 			TxObservationAvailable: true,
 			RxObservationAvailable: true,
+			DNSSeen:                c.hasRecentDNSForFlowLocked(int(connection.PID), procPath, now),
 			Timestamp:              now,
 			Comm:                   procName,
 			ProcessPath:            procPath,
@@ -379,6 +382,73 @@ func (c *StyxCollector) Status() StyxCollectorStatus {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.counters
+}
+
+// RecordDNSAttribution records a recent real-time ETW DNS-Client lookup for
+// pid so StyxBeaconEngine can distinguish direct-IP C2 connections from normal
+// domain-resolved egress.
+func (c *StyxCollector) RecordDNSAttribution(pid uint32) {
+	if c == nil || pid == 0 {
+		return
+	}
+	now := c.now().UTC()
+	_, procPath := c.resolveProcess(int(pid))
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.dnsAttributed == nil {
+		c.dnsAttributed = make(map[int]time.Time, 128)
+	}
+	if len(c.dnsAttributed) >= 4096 {
+		cutoff := now.Add(-10 * time.Minute)
+		for k, ts := range c.dnsAttributed {
+			if ts.Before(cutoff) {
+				delete(c.dnsAttributed, k)
+			}
+		}
+		if len(c.dnsAttributed) >= 4096 {
+			c.dnsAttributed = make(map[int]time.Time, 128)
+		}
+	}
+	c.dnsAttributed[int(pid)] = now
+	if normPath := strings.ToLower(strings.TrimSpace(procPath)); normPath != "" {
+		if c.dnsPaths == nil {
+			c.dnsPaths = make(map[string]time.Time, 64)
+		}
+		if len(c.dnsPaths) >= 1024 {
+			c.dnsPaths = make(map[string]time.Time, 64)
+		}
+		c.dnsPaths[normPath] = now
+	}
+}
+
+func (c *StyxCollector) hasRecentDNSLocked(pid int, now time.Time) bool {
+	if pid <= 0 || len(c.dnsAttributed) == 0 {
+		return false
+	}
+	ts, ok := c.dnsAttributed[pid]
+	if !ok {
+		return false
+	}
+	if now.Sub(ts) > 10*time.Minute {
+		delete(c.dnsAttributed, pid)
+		return false
+	}
+	return true
+}
+
+func (c *StyxCollector) hasRecentDNSForFlowLocked(pid int, procPath string, now time.Time) bool {
+	if c.hasRecentDNSLocked(pid, now) {
+		return true
+	}
+	if normPath := strings.ToLower(strings.TrimSpace(procPath)); normPath != "" && len(c.dnsPaths) > 0 {
+		if ts, ok := c.dnsPaths[normPath]; ok {
+			if now.Sub(ts) <= 10*time.Minute {
+				return true
+			}
+			delete(c.dnsPaths, normPath)
+		}
+	}
+	return false
 }
 
 // ProgramSnapshots returns a bounded, sorted copy of per-program outbound TCP
