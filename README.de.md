@@ -53,14 +53,29 @@ GeDefense ist eine lokal-first Security-Fabric – für Linux, Windows, Android 
 ## ⚠️ Hinweis zur öffentlichen Beta
 
 > [!IMPORTANT]
-> **Status: Öffentliche Beta — GeDefense Windows 6.3.0.**
+> **Status: Öffentliche Beta — GeDefense Windows 6.3.0 (nicht extern auditiert).**
 >
-> GeDefense Titan befindet sich in aktiver Entwicklung. **Diese Beta kann Fehler enthalten — auch Sicherheitsdefekte.** Wir arbeiten kontinuierlich an Härtung, Tests und Korrekturen und freuen uns über jeden reproduzierbaren Bericht.
+> GeDefense Titan befindet sich in aktiver Entwicklung und wurde **bislang keinem unabhängigen externen Security-Audit unterzogen**. **Diese Beta kann Fehler enthalten — auch Sicherheitsdefekte.** Wir arbeiten kontinuierlich an Härtung, Tests und Korrekturen und freuen uns über jeden reproduzierbaren Bericht.
 >
 > - Bitte setzen Sie die Beta zunächst auf Testsystemen ein, halten Sie Backups bereit und verlassen Sie sich nicht darauf als einzige Sicherheitskontrolle einer Produktivumgebung.
 > - Melden Sie Fehler, Sicherheitsprobleme und Funktionswünsche über [GitHub Issues](https://github.com/visiongaiatechnology/gedefensewin/issues) oder verantwortungsvoll über [SECURITY.md](SECURITY.md).
 > - Dieses Release ist **selbstsigniert** und genießt **kein Vertrauen öffentlicher CAs**; es gibt noch keinen RFC-3161-Zeitstempel, keinen CRL/OCSP-Widerrufspfad und keinen extern verankerten Anti-Rollback-Kanal. Aus diesen Gründen ist 6.3.0 **kein öffentlich vertrauenswürdiges Release**. Siehe [Verifikation und Vertrauen](#verification-and-trust).
-> - Die Kernarchitektur wird durch automatisierte Release-Gates verifiziert (Go Race, Go Vet, govulncheck, SBOM, Provenienz, Installer- und Publish-Gates). Live-Installation und Änderungen an Sicherheitsrichtlinien gehören weiterhin auf eine isolierte Test-VM.
+> - Die Go-Testsuite (`205` `*_test.go`-Dateien, `1.137` Test-/Benchmark-/Fuzz-Funktionen) läuft lokal fehlerfrei; Release-Gates prüfen `go vet`, `govulncheck`, CycloneDX-SBOM und Provenienz. Live-Installation und Änderungen an Sicherheitsrichtlinien gehören weiterhin auf eine isolierte Test-VM.
+
+---
+
+## 01 · Schnelle Navigation
+
+| Abschnitt | Inhalt | Link |
+|---|---|---|
+| **GeDefense Titan** | Kontrollgefüge, MHX EDR/XDR, Kinetic Defense & Titan-Integrität | [Überblick](#what-is-geodefense-titan) |
+| **Neu in `6.3.0`** | Native WinAPI/COM-Kontrollebene, AMSI-Basis, ETW-Ti/PPL/ELAM-Vorbereitung | [Neu in 6.3.0](#neu-in-630-changelogmd) |
+| **Architektur & Bedrohungsmodell** | Loopback-Dienst, Vertrauensgrenzen & explizite Nicht-Ziele | [Architektur](#architektur) |
+| **Systemanforderungen & Installation** | Windows 11 x64, SHA-256-Prüfung, Ersteinrichtung & Betrieb | [Installation](#installation) |
+| **Lokale Souveränität & Datenschutz** | Keine Cloud-Kontrollebene, lokale GeoIP/ASN-CSV, Feed-Grenzen | [Datenschutz](#local-sovereignty-and-privacy) |
+| **Verifikation & Supply Chain** | `1.137` Go-Tests, `go vet`/`govulncheck`, SHA-256 vs. Signatur vs. Provenienz | [Verifikation & Vertrauen](#verification-and-trust) |
+| **Lizenzen & Attribution** | `AGPL-3.0-only`, Drittanbieterhinweise & CLA-Lizenzgewährung | [Lizenzen](#licenses-and-attribution) |
+| **Aus dem Quellcode bauen** | Reproduzierbarer Go-`1.27.5`-Build & Mitwirkung | [Build aus Quellcode](#aus-dem-quellcode-bauen) |
 
 ---
 
@@ -130,6 +145,14 @@ VGTGeDefense Windows Service (LocalSystem)     sovereign control plane
 - **Keine externen Go-Module.** Nur die Go-Standardbibliothek und kleine interne Win32-Wrapper.
 - **Lokale Host-UI.** Die eingebettete Web-UI wird lokal ausgeliefert; der native Win32-Host startet einen installierten Chromium-Browser im Kioskmodus (externer Renderer, kein eingebettetes WebView2).
 - **Keine CDNs zur Laufzeit.** Alle UI-Assets, die Kartengeometrie und die GeoIP/ASN-CSV sind lokal.
+
+### Bedrohungsmodell & explizite Nicht-Ziele
+
+| Grenze | Status / Geltungsbereich |
+|---|---|
+| **Im Scope** | Dienst (`LocalSystem`), Loopback-API (`127.0.0.1:17831`), Operator-Broker, Center/Tray, Inno-Installer, MHX, Titan-Integritätssensor, Härtung und Feed-/Evidenzvalidierung. |
+| **Externe Blocker (Beta)** | Live-Registrierung des `AMSI`-Providers und `VgtShield.sys`-Kernel-Durchsetzung (`ELAM` / `PPL`) bleiben `USER_MODE_ONLY`, bis externe EV-/MVI-Codesignatur und WDK-Prüfung vorliegen. |
+| **Explizite Nicht-Ziele** | Kein Schutz gegen bereits kompromittierten Kernel/Firmware, einen böswilligen lokalen Administrator (`SYSTEM`-Kompromittierung) oder eine vollständige Upstream-Supply-Chain-Kompromittierung; in dieser Phase kein TPM-Measured-Boot-Attest und keine Minifilter-Ausführungsblockierung. |
 
 ---
 
@@ -218,10 +241,12 @@ Die Center-UI ist in **Deutsch, Englisch, Russisch und vereinfachtem Chinesisch*
 
 ## Verifikation und Vertrauen
 
-- **Release-Gates:** Go-Race-Suite (einschließlich `vgt_bundle`), Go Vet, `govulncheck -mode=binary` (0 erreichbare Schwachstellen), vier Windows-Builds, PowerShell-5.1-Parsing, Sicherheitsinvarianten des Frontends, CycloneDX-SBOM, deterministisches Quellarchiv, unsignierte lokale Provenienz, Distributionshygiene, Installer-Sicherheit, Hygiene des Release-Kanals, Sidecar-Bindung und Offline-Publish-Verifikation.
-- **Artefakte:** signierter Installer, `.sha256`-Sidecar, JSON-Release-Sidecar (gemessene Bytes/Hash/Signer plus SBOM-/Provenienz-Bindungen), Artefakt-SBOM, Provenienz und `SHA256SUMS.txt`.
-- **Signaturstatus:** Der aktuelle Installer ist mit einer **lokalen selbstsignierten Identität** signiert (keine öffentliche CA, kein RFC-3161-Zeitstempel, keine Online-Widerrufsprüfung). Dies ist eine Beta-Einschränkung und ein dokumentierter externer Blocker — **es wird kein öffentliches Vertrauen beansprucht**.
-- **Provenienz:** bewusst unsigniert-lokal; sie belegt Build-Eingaben/-Hashes und die Reproduzierbarkeit des Quellarchivs, nicht eine Remote-Attestierung.
+- **Automatisierte Testsuite (`VERIFIED`):** `go test ./...` läuft über alle Windows-Go-Pakete fehlerfrei (`205` `*_test.go`-Dateien, `35.655` Zeilen, `1.137` `Test`-/`Benchmark`-/`Fuzz`-Funktionen).
+- **Release-Gates:** Go-Race-Suite (einschließlich `vgt_bundle`), Go Vet, `govulncheck -mode=binary` (0 erreichbare Schwachstellen), vier Windows-Builds, PowerShell-5.1-Parsing, Sicherheitsinvarianten des Frontends, Distributionshygiene, Installer-Sicherheit, Hygiene des Release-Kanals, Sidecar-Bindung und Offline-Publish-Verifikation.
+- **Saubere Trennung von Integrität, Authentizität und Provenienz:**
+  - **Integrität (`SHA-256`):** `SHA256SUMS.txt` und `.sha256`-Sidecars prüfen die Dateibytes gegen die veröffentlichten Hashwerte.
+  - **Authentizität (nur selbstsignierte Beta):** Der aktuelle Installer ist mit einer **lokalen selbstsignierten Identität** signiert (keine öffentliche CA, kein RFC-3161-Zeitstempel, keine Online-Widerrufsprüfung). **Es wird kein öffentliches Vertrauen beansprucht**, und das Projekt wurde **nicht extern auditiert**.
+  - **Build-Provenienz & SBOM:** CycloneDX-SBOM und bewusst **unsignierte lokale Provenienz** belegen Build-Eingaben, Hashes und Reproduzierbarkeit des Quellarchivs (keine Remote-Attestierung).
 - **CI:** `.github/workflows/security-gate.yml` führt das Release-Gate auf einem Windows-Runner aus, wenn das Repository mit einem Tag versehen ist und CI verfügbar ist.
 
 ---
@@ -285,6 +310,6 @@ Die Signaturidentität muss im Zertifikatspeicher des Build-Kontos bereitgestell
 
 - Fehlerberichte, Meldungen zu Falschmeldungen und Funktionswünsche: [GitHub Issues](https://github.com/visiongaiatechnology/gedefensewin/issues).
 - Sicherheitsmeldungen: Bitte folgen Sie [SECURITY.md](SECURITY.md) — veröffentlichen Sie keine ausnutzbaren Details, bevor eine Korrektur verfügbar ist.
-- Beiträge: Siehe [CONTRIBUTING.md](CONTRIBUTING.md) und [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Es gilt ein [Contributor License Agreement](CONTRIBUTOR-LICENSE-AGREEMENT.md).
+- Beiträge: Siehe [CONTRIBUTING.md](CONTRIBUTING.md) und [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Es gilt ein [Contributor License Agreement](CONTRIBUTOR-LICENSE-AGREEMENT.md) (Mitwirkende behalten das Urheberrecht und gewähren VGT ein dauerhaftes, unwiderrufliches, unterlizenzierbares Nutzungsrecht inkl. Dual-/kommerzieller Lizenzierung neben `AGPL-3.0-only`).
 
 **Vielen Dank, dass Sie die GeDefense Titan Beta testen.** Reproduzierbares Feedback — einschließlich ehrlicher Fehlerberichte — macht das nächste Release besser.

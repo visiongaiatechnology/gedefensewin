@@ -53,14 +53,29 @@ GeDefense 是一套本地优先的安全架构，覆盖 Linux、Windows、Androi
 ## ⚠️ 公开测试版公告
 
 > [!IMPORTANT]
-> **状态：公开测试版——GeDefense Windows 6.3.0。**
+> **状态：公开测试版 — GeDefense Windows 6.3.0（尚未经过外部独立审计）。**
 >
-> GeDefense Titan 正在积极开发中。**此测试版可能包含错误，包括安全缺陷。**我们持续进行加固、测试和修复，并欢迎每一份可复现的报告。
+> GeDefense Titan 正在积极开发中，**目前尚未委托外部第三方机构进行独立安全审计**。**此测试版可能包含错误，包括安全缺陷。** 我们持续进行加固、测试和修复，并欢迎每一份可复现的报告。
 >
 > - 请先在测试系统上使用测试版，保留备份，不要将其作为生产环境中唯一的安全控制措施。
 > - 请通过 [GitHub Issues](https://github.com/visiongaiatechnology/gedefensewin/issues) 报告错误、安全问题和功能请求，或按照 [SECURITY.md](SECURITY.md) 负责任地进行披露。
-> - 此版本为**自签名**，**没有公共 CA 信任**；目前尚无 RFC 3161 时间戳、CRL/OCSP 撤销路径或外部锚定的防回滚通道。因此，6.3.0 **不是可公开信任的发布版本**。参见[验证与信任](#verification-and-trust)。
-> - 核心架构由自动化发布门禁验证（Go race、Go vet、govulncheck、SBOM、来源证明、安装程序和发布门禁）。实际安装和安全策略变更仍应在隔离的测试虚拟机上执行。
+> - 此版本为**自签名**，**没有公共 CA 信任**；目前尚无 RFC 3161 时间戳、CRL/OCSP 撤销路径或外部锚定的防回滚通道。因此，6.3.0 **不是可公开信任的发布版本**。参见[验证、测试与供应链](#verification-and-trust)。
+> - Go 测试套件（`205` 个 `*_test.go` 文件、`1,137` 个测试/基准/模糊测试函数）已在本地全部通过；发布门禁同时验证 `go vet`、`govulncheck`、CycloneDX SBOM 与来源证明。实际安装和安全策略变更仍应在隔离的测试虚拟机上执行。
+
+---
+
+## 01 · 快速导航
+
+| 章节 | 内容概览 | 链接 |
+|---|---|---|
+| **GeDefense Titan** | Windows 控制体系、MHX EDR/XDR、Kinetic Defense 与 Titan 完整性 | [概述](#what-is-geodefense-titan) |
+| **`6.3.0` 新增内容** | 原生 WinAPI/COM 控制面、AMSI 基础、ETW-Ti/PPL/ELAM 内核准备 | [6.3.0 新增内容](#630-新增内容changelogmd) |
+| **架构与威胁模型** | 回环服务、信任边界与明确的非目标（Non-Goals） | [架构](#架构) |
+| **系统要求与安装** | Windows 11 x64、SHA-256 校验、首次运行向导与运维 | [安装](#安装) |
+| **本地主权与隐私** | 无云控制平面、本地 GeoIP/ASN CSV、情报源边界 | [隐私](#local-sovereignty-and-privacy) |
+| **验证与供应链** | `1,137` 项 Go 测试、`go vet`/`govulncheck`、SHA-256 / 签名 / 来源证明区分 | [验证与信任](#verification-and-trust) |
+| **许可证与署名** | `AGPL-3.0-only`、第三方声明与 CLA 许可授权 | [许可证](#licenses-and-attribution) |
+| **从源代码构建** | 可复现 Go `1.27.5` 构建与社区贡献 | [从源代码构建](#从源代码构建) |
 
 ---
 
@@ -131,6 +146,14 @@ VGTGeDefense Windows Service (LocalSystem)     sovereign control plane
 - **本地主机 UI。**嵌入式 Web UI 在本地提供；原生 Win32 宿主以 kiosk 模式启动已安装的 Chromium 浏览器（外部渲染器，无嵌入式 WebView2）。
 - **无运行时 CDN。**所有 UI 资源、地图几何数据和 GeoIP/ASN CSV 均为本地资源。
 
+### 威胁模型与明确的非目标（Non-Goals）
+
+| 边界 | 状态 / 范围 |
+|---|---|
+| **范围内（In-Scope）** | 系统服务（`LocalSystem`）、回环 API（`127.0.0.1:17831`）、操作员代理、Center/Tray、Inno 安装程序、MHX、Titan 完整性传感器、加固及情报源/证据校验。 |
+| **外部阻塞项（Beta）** | `AMSI` 提供程序实时注册与 `VgtShield.sys`（`ELAM` / `PPL`）内核态强制拦截在获得外部 EV/MVI 代码签名及 WDK 认证前保持 `USER_MODE_ONLY`。 |
+| **明确的非目标（Non-Goals）** | 不防护已失陷的内核/固件、恶意本地管理员（`SYSTEM` 沦陷）或完整的上游供应链失陷；本阶段不提供 TPM 度量启动证明或微过滤器执行阻断。 |
+
 ---
 
 <a id="system-requirements"></a>
@@ -200,10 +223,12 @@ Center UI 提供**德语、英语、俄语和简体中文**。语言会根据系
 
 ## 验证与信任
 
-- **发布门禁：**Go race 测试套件（包括 `vgt_bundle`）、Go vet、`govulncheck -mode=binary`（0 个可达漏洞）、四个 Windows 构建、PowerShell 5.1 解析、前端安全不变量、CycloneDX SBOM、确定性源码归档、本地未签名的来源证明、分发卫生、安装程序安全性、发布通道卫生、sidecar 绑定和离线发布验证。
-- **工件：**已签名安装程序、`.sha256` sidecar、JSON 发布 sidecar（实测字节/哈希/签名者以及 SBOM/来源证明绑定）、工件 SBOM、来源证明和 `SHA256SUMS.txt`。
-- **签名状态：**当前安装程序使用**本地自签名身份**签名（无公共 CA、无 RFC 3161 时间戳、无在线撤销）。这是测试版的局限，也是记录在案的外部阻塞项——**不声称具有公共信任**。
-- **来源证明：**有意采用未签名的本地形式；它证明构建输入/哈希以及源码归档的可复现性，而非远程证明。
+- **自动化测试套件（`VERIFIED`）：** `go test ./...` 已在所有 Windows Go 包上通过（`205` 个 `*_test.go` 文件、`35,655` 行、`1,137` 个 `Test`/`Benchmark`/`Fuzz` 函数）。
+- **发布门禁：** Go race 测试套件（包括 `vgt_bundle`）、Go vet、`govulncheck -mode=binary`（0 个可达漏洞）、四个 Windows 构建、PowerShell 5.1 解析、前端安全不变量、分发卫生、安装程序安全性、发布通道卫生、sidecar 绑定和离线发布验证。
+- **完整性、真实性与来源证明的明确区分：**
+  - **完整性（`SHA-256`）：** `SHA256SUMS.txt` 与 `.sha256` sidecar 校验文件字节是否与已发布哈希一致。
+  - **真实性（仅自签名测试版）：** 当前安装程序使用**本地自签名身份**签名（无公共 CA、无 RFC 3161 时间戳、无在线撤销）。**不声称具有公共信任**，且本项目**尚未经过外部审计**。
+  - **构建来源证明与 SBOM：** CycloneDX SBOM 与有意采用**本地未签名的来源证明**用于证明构建输入、哈希及源码归档可复现性（而非远程证明）。
 - **CI：**当仓库打上标签且 CI 可用时，`.github/workflows/security-gate.yml` 会在 Windows 运行器上运行发布门禁。
 
 ---
@@ -267,6 +292,6 @@ $env:GOTOOLCHAIN = 'go1.27.5'
 
 - 错误报告、误报报告和功能请求：[GitHub Issues](https://github.com/visiongaiatechnology/gedefensewin/issues)。
 - 安全披露：请遵循 [SECURITY.md](SECURITY.md)——在修复方案可用之前，请勿公开可利用细节。
-- 贡献：参见 [CONTRIBUTING.md](CONTRIBUTING.md) 和 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。适用[贡献者许可协议](CONTRIBUTOR-LICENSE-AGREEMENT.md)。
+- 贡献：参见 [CONTRIBUTING.md](CONTRIBUTING.md) 和 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。适用[贡献者许可协议](CONTRIBUTOR-LICENSE-AGREEMENT.md)（贡献者保留著作权，并授予 VGT 永久、不可撤销、可再许可的授权，包括与 `AGPL-3.0-only` 并行的商业/双许可分发权利）。
 
 **感谢您测试 GeDefense Titan 测试版。**可复现的反馈——包括诚实的失败报告——正是让下一个版本更好的关键。

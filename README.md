@@ -52,14 +52,29 @@ GeDefense is one local-first security fabric — for Linux, Windows, Android and
 ## ⚠️ Public Beta Advisory
 
 > [!IMPORTANT]
-> **Status: Public Beta — GeDefense Windows 6.3.0.**
+> **Status: Public Beta — GeDefense Windows 6.3.0 (not externally audited).**
 >
-> GeDefense Titan is under active development. **This beta can contain errors — including security defects.** We work continuously on hardening, testing and fixes, and we welcome every reproducible report.
+> GeDefense Titan is under active development and has **not undergone an independent third-party security audit**. **This beta can contain errors — including security defects.** We work continuously on hardening, testing and fixes, and we welcome every reproducible report.
 >
 > - Please use the beta on test systems first, keep backups and do not rely on it as the only security control of a productive environment.
 > - Report bugs, security issues and feature requests via [GitHub Issues](https://github.com/visiongaiatechnology/gedefensewin/issues) or responsibly via [SECURITY.md](SECURITY.md).
-> - This release is **self-signed** and has **no public CA trust**; there is no RFC 3161 timestamp, CRL/OCSP revocation path or externally anchored anti-rollback channel yet. For these reasons, 6.3.0 is **not a publicly trusted release**. See [Verification and trust](#verification-and-trust).
-> - The core architecture is verified by automated release gates (Go race, Go vet, govulncheck, SBOM, provenance, installer and publish gates). Live installation and security-policy mutations still belong on an isolated test VM.
+> - This release is **self-signed** and has **no public CA trust**; there is no RFC 3161 timestamp, CRL/OCSP revocation path or externally anchored anti-rollback channel yet. For these reasons, 6.3.0 is **not a publicly trusted release**. See [Verification, tests and supply chain](#verification-and-trust).
+> - The Go test suite (`205` `*_test.go` files, `1,137` test/benchmark/fuzz functions) passes locally, and release gates verify `go vet`, `govulncheck`, CycloneDX SBOM, and provenance. Live installation and security-policy mutations still belong on an isolated test VM.
+
+---
+
+## 01 · Quick Navigation
+
+| Section | Focus | Link |
+|---|---|---|
+| **GeDefense Titan** | Control fabric, MHX EDR/XDR, Kinetic Defense & Titan Integrity | [Overview](#what-is-geodefense-titan) |
+| **What's New (`6.3.0`)** | Native WinAPI/COM control plane, AMSI foundation, ETW-Ti/PPL/ELAM prep | [What's new in 6.3.0](#whats-new-in-630-changelogmd) |
+| **Architecture & Threat Model** | Localhost loopback service, trust boundaries & explicit non-goals | [Architecture](#architecture) |
+| **System Requirements & Install** | Windows 11 x64, SHA-256 verification, First-Run Setup & operations | [Installation](#installation) |
+| **Local Sovereignty & Privacy** | Zero cloud control plane, local GeoIP/ASN CSV, feed boundaries | [Privacy](#local-sovereignty-and-privacy) |
+| **Verification & Supply Chain** | `1,137` Go tests, `go vet`/`govulncheck`, SHA-256 vs. signing vs. provenance | [Verification & Trust](#verification-and-trust) |
+| **Licenses & Attribution** | `AGPL-3.0-only`, third-party notices & CLA licensing terms | [Licenses](#licenses-and-attribution) |
+| **Build from Source** | Reproducible Go `1.27.5` source/release build & contributing | [Build from source](#build-from-source) |
 
 ---
 
@@ -126,6 +141,14 @@ VGTGeDefense Windows Service (LocalSystem)     sovereign control plane
 - **Zero external Go modules.** Only the Go standard library and small internal Win32 wrappers.
 - **Local host UI.** The embedded web UI is served locally; the native Win32 host launches an installed Chromium browser in kiosk mode (external renderer, no embedded WebView2).
 - **No runtime CDNs.** All UI assets, the map geometry and the GeoIP/ASN CSV are local.
+
+### Threat model & explicit non-goals
+
+| Boundary | Status / Scope |
+|---|---|
+| **In-Scope** | Service (`LocalSystem`), loopback API (`127.0.0.1:17831`), operator broker, Center/Tray, Inno installer, MHX, Titan integrity sensor, hardening, and feed/evidence validation. |
+| **External Blockers (Beta)** | `AMSI` provider live registration and `VgtShield.sys` (`ELAM` / `PPL`) kernel enforcement remain `USER_MODE_ONLY` until external EV/MVI code signing and WDK verification are obtained. |
+| **Explicit Non-Goals** | No protection against an already-compromised kernel/firmware, a malicious local administrator (`SYSTEM` compromise), or a full upstream supply-chain compromise; no TPM measured-boot attestation or minifilter execution blocking in this phase. |
 
 ---
 
@@ -204,10 +227,12 @@ The Center UI is available in **German, English, Russian and Simplified Chinese*
 
 ## Verification and trust
 
-- **Release gates:** Go race suite (including `vgt_bundle`), Go vet, `govulncheck -mode=binary` (0 reachable vulnerabilities), four Windows builds, PowerShell 5.1 parsing, frontend security invariants, CycloneDX SBOM, deterministic source archive, unsigned-local provenance, distribution hygiene, installer safety, release-channel hygiene, sidecar binding and offline publish verification.
-- **Artifacts:** signed installer, `.sha256` sidecar, JSON release sidecar (measured bytes/hash/signer plus SBOM/provenance bindings), artifact SBOM, provenance and `SHA256SUMS.txt`.
-- **Signature status:** the current installer is signed with a **local self-signed identity** (no public CA, no RFC 3161 timestamp, no online revocation). This is a beta limitation and a documented external blocker — **no public trust is claimed**.
-- **Provenance:** deliberately unsigned-local; it proves build inputs/hashes and reproducibility of the source archive, not remote attestation.
+- **Automated test suite (`VERIFIED`):** `go test ./...` passes across all Windows Go packages (`205` `*_test.go` files, `35,655` lines, `1,137` `Test`/`Benchmark`/`Fuzz` functions).
+- **Release gates:** Go race suite (including `vgt_bundle`), Go vet, `govulncheck -mode=binary` (0 reachable vulnerabilities), four Windows builds, PowerShell 5.1 parsing, frontend security invariants, distribution hygiene, installer safety, release-channel hygiene, sidecar binding and offline publish verification.
+- **Supply-chain & release-integrity separation:**
+  - **Integrity (`SHA-256`):** `SHA256SUMS.txt` and `.sha256` sidecars verify file bytes against the published release hashes.
+  - **Authenticity (Self-Signed Beta Only):** The current installer is signed with a **local self-signed identity** (no public CA, no RFC 3161 timestamp, no online revocation). **No public trust is claimed**, and the project has **not been externally audited**.
+  - **Build Provenance & SBOM:** CycloneDX SBOM and deliberately **unsigned-local provenance** prove build inputs, hashes, and source-archive reproducibility (not remote attestation).
 - **CI:** `.github/workflows/security-gate.yml` runs the release gate on a Windows runner when the repository is tagged and CI is available.
 
 ---
@@ -269,6 +294,6 @@ The signing identity must be provisioned in the build account's certificate stor
 
 - Bug reports, false-positive reports and feature requests: [GitHub Issues](https://github.com/visiongaiatechnology/gedefensewin/issues).
 - Security disclosures: please follow [SECURITY.md](SECURITY.md) — do not publish exploitable details before a fix is available.
-- Contributions: see [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). A [Contributor License Agreement](CONTRIBUTOR-LICENSE-AGREEMENT.md) applies.
+- Contributions: see [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). A [Contributor License Agreement](CONTRIBUTOR-LICENSE-AGREEMENT.md) applies (contributors retain copyright and grant VGT a perpetual, irrevocable, sublicensable license including dual/commercial licensing alongside `AGPL-3.0-only`).
 
 **Thank you for testing the GeDefense Titan beta.** Reproducible feedback — including honest failure reports — is what makes the next release better.
