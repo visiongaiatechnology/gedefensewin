@@ -45,7 +45,7 @@ func (s *Server) setupComplete(w http.ResponseWriter, r *http.Request) {
 	}
 	profile := strings.ToLower(strings.TrimSpace(input.Profile))
 	switch profile {
-	case "personal", "business", "server", "developer":
+	case "personal", "gamer", "business", "server", "developer":
 	default:
 		s.writeError(w, http.StatusBadRequest, "invalid setup profile")
 		return

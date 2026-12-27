@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="de">
+<html lang="de" data-vgt-theme="obsidian-champagne">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#06090e">
-  <title>GeDefense Titan · Sovereign Windows Defense</title>
+  <title>GeDefense V7 · Sovereign Windows Defense</title>
   <link rel="manifest" href="/assets/manifest.json">
   <link rel="icon" href="/assets/gedefense-logo.png">
   <link rel="stylesheet" href="/assets/tokens.css">
@@ -24,6 +24,10 @@
   <link rel="stylesheet" href="/assets/i18n.css">
   <link rel="stylesheet" href="/assets/setup-wizard.css">
   <link rel="stylesheet" href="/assets/sentinel.css">
+  <link rel="stylesheet" href="/assets/v7-obsidian.css">
+  <link rel="stylesheet" href="/assets/v7-home.css">
+  <link rel="stylesheet" href="/assets/agent-lease.css">
+  <link rel="stylesheet" href="/assets/waf.css">
   <script type="module" src="/assets/i18n.js"></script>
   <script type="module" src="/assets/app.js"></script>
 </head>
@@ -52,6 +56,7 @@
       <symbol id="i-titan" viewBox="0 0 24 24"><path d="M12 2.8l7.2 3.1v5.6c0 4.4-3 7.8-7.2 9.7-4.2-1.9-7.2-5.3-7.2-9.7V5.9z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M12 6.4v9.2M8.8 10.4h6.4M9.4 15.7h5.2" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></symbol>
       <symbol id="i-seal" viewBox="0 0 24 24"><circle cx="12" cy="10" r="5.4" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M9 15l-1.3 6 4.3-2.4 4.3 2.4L15 15M10 10l1.5 1.5L14.4 8.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
       <symbol id="i-quarantine" viewBox="0 0 24 24"><path d="M12 3l8 4v5.4c0 4.5-3.2 7.9-8 9.6-4.8-1.7-8-5.1-8-9.6V7z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8.5 8.5l7 7M15.5 8.5l-7 7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+      <symbol id="i-filter" viewBox="0 0 24 24"><path d="M22 3H2l8 9.46V19l4 2v-8.54L22 3z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
     </defs>
   </svg>
 
@@ -60,17 +65,23 @@
       <div class="brand">
         <img src="/assets/gedefense-logo.png" alt="">
         <div class="brand-copy">
-          <strong>GeDefense</strong>
-          <small>TITAN // WINDOWS DEFENSE</small>
-          <span class="brand-beta">TITAN 6.3</span>
+          <div class="brand-v7-row">
+            <strong>GeDefense</strong>
+            <span class="v7-gold-badge">V7</span>
+          </div>
+          <small>SOVEREIGN WINDOWS DEFENSE</small>
+          <span class="brand-edition-pill">Community Edition</span>
         </div>
       </div>
 
       <nav aria-label="Hauptnavigation">
         <div class="nav-group">
           <span class="nav-label" id="navGroupLage">Lage</span>
-          <button type="button" class="nav active" data-view="overview" aria-current="page">
+          <button type="button" class="nav active" data-view="home" aria-current="page">
             <span class="nav-icon" aria-hidden="true"><svg><use href="#i-overview"></use></svg></span><span class="nav-text">Übersicht</span>
+          </button>
+          <button type="button" class="nav" data-view="statistic">
+            <span class="nav-icon" aria-hidden="true"><svg><use href="#i-pulse"></use></svg></span><span class="nav-text">Statistic</span>
           </button>
           <button type="button" class="nav nav-titan" data-view="titan">
             <span class="nav-icon" aria-hidden="true"><svg><use href="#i-titan"></use></svg></span><span class="nav-text">Titan</span><span class="nav-tag">TITAN</span>
@@ -111,11 +122,20 @@
           <button type="button" class="nav" data-view="network">
             <span class="nav-icon" aria-hidden="true"><svg><use href="#i-network"></use></svg></span><span class="nav-text">Netzwerk</span>
           </button>
+          <button type="button" class="nav" data-view="waf">
+            <span class="nav-icon" aria-hidden="true"><svg><use href="#i-filter"></use></svg></span><span class="nav-text">L7 WAF</span><span class="nav-tag">L7</span>
+          </button>
         </div>
         <div class="nav-group">
           <span class="nav-label" id="navGroupSystem">Plattform</span>
           <button type="button" class="nav" data-view="integrity">
             <span class="nav-icon" aria-hidden="true"><svg><use href="#i-hash"></use></svg></span><span class="nav-text">Integrität</span>
+          </button>
+          <button type="button" class="nav" data-view="guardian">
+            <span class="nav-icon" aria-hidden="true"><svg><use href="#i-shield"></use></svg></span><span class="nav-text">Guardian-App</span><span class="nav-tag">PQC</span>
+          </button>
+          <button type="button" class="nav" data-view="agent-lease">
+            <span class="nav-icon" aria-hidden="true"><svg><use href="#i-check"></use></svg></span><span class="nav-text">KI-Freigaben</span><span class="nav-tag">12H</span>
           </button>
           <button type="button" class="nav" data-view="system">
             <span class="nav-icon" aria-hidden="true"><svg><use href="#i-settings"></use></svg></span><span class="nav-text">System</span>
@@ -129,7 +149,16 @@
           <strong id="sideState">AUTHENTIFIZIERUNG</strong>
           <small id="sideDetail">Lokale Control Plane</small>
         </div>
-        <span class="side-version" id="sideVersion">VERSION WIRD GELADEN</span>
+        <span class="side-version" id="sideVersion">V7.0.0 · PQC</span>
+        <div class="v7-theme-bar">
+          <label for="v7ThemeSelect">Theme</label>
+          <select id="v7ThemeSelect" class="v7-theme-select" aria-label="UI-Theme wählen">
+            <option value="obsidian-champagne" selected>Obsidian Champagne</option>
+            <option value="amethyst-sovereign">Amethyst Sovereign</option>
+            <option value="amethyst-velvet">Amethyst Velvet</option>
+            <option value="classic-63">Classic 6.3</option>
+          </select>
+        </div>
       </div>
     </aside>
 
@@ -178,8 +207,77 @@
         </div>
       </header>
 
-      <!-- ============================ OVERVIEW ============================ -->
-      <section class="view active" data-page="overview" aria-labelledby="viewTitle">
+      <!-- ============================ HOME (V7 OVERVIEW) ============================ -->
+      <section class="view active" data-page="home" aria-labelledby="viewTitle">
+        <div class="v7h-wrap">
+          <div class="v7h-hero is-neutral" id="v7HomeHero">
+            <div class="v7h-ring-wrap">
+              <svg class="v7h-ring" viewBox="0 0 150 150" role="img" aria-label="Anteil aktiver Schutzmodule">
+                <circle class="v7h-ring-orbit" cx="75" cy="75" r="70"></circle>
+                <circle class="v7h-ring-track" cx="75" cy="75" r="62"></circle>
+                <circle class="v7h-ring-progress" id="v7HomeRingProgress" cx="75" cy="75" r="62" stroke-dasharray="389.56" stroke-dashoffset="389.56"></circle>
+              </svg>
+              <div class="v7h-ring-center">
+                <strong class="v7h-ring-val" id="v7HomeScore">—</strong>
+                <span class="v7h-ring-lbl" id="v7HomeScoreLabel">LADEND</span>
+              </div>
+            </div>
+            <div class="v7h-hero-main">
+              <div class="v7h-hero-pills">
+                <span class="v7h-state-pill is-neutral" id="v7HomeVerdictPill">STATUS WIRD GELADEN</span>
+                <span class="v7h-node-meta" id="v7HomeNodeMeta"></span>
+              </div>
+              <h2 class="v7h-hero-title" id="v7HomeVerdict">Schutzlage wird aus der Control Plane ermittelt.</h2>
+              <p class="v7h-hero-desc" id="v7HomeSummary">Es werden ausschließlich reale, lokal gemessene Modulzustände ohne Platzhalter angezeigt.</p>
+              <div class="v7h-hero-stats">
+                <div class="v7h-stat"><span>Aktive Module</span><strong id="v7HomeKpiModules">—</strong></div>
+                <div class="v7h-stat"><span>Geblockte Ereignisse</span><strong id="v7HomeKpiBlocked">—</strong></div>
+                <div class="v7h-stat"><span>Windows-Kontrollen</span><strong id="v7HomeKpiControls">—</strong></div>
+                <div class="v7h-stat"><span>Evidenz-Kette</span><strong id="v7HomeKpiEvidence">—</strong></div>
+              </div>
+            </div>
+            <div class="v7h-hero-actions">
+              <button type="button" class="button primary" id="v7HomeOpenStatistic">Statistic öffnen</button>
+              <button type="button" class="button ghost" id="v7HomeOpenProtection">Protection Center</button>
+              <button type="button" class="button ghost" id="v7HomeRefresh">Aktualisieren</button>
+            </div>
+          </div>
+
+          <article class="v7h-panel">
+            <div class="v7h-panel-head">
+              <span class="v7h-eyebrow">SCHUTZKETTE</span>
+              <h3>Sechs Schichten vom Perimeter bis zum Beweis</h3>
+            </div>
+            <div class="v7h-chain" id="v7HomeChain" role="list" aria-label="Schutzschichten"></div>
+          </article>
+
+          <div class="v7h-matrix" id="v7HomeModules" aria-label="Statusmatrix der Schutzmodule"></div>
+
+          <div class="v7h-bottom">
+            <article class="v7h-panel">
+              <div class="v7h-panel-head">
+                <span class="v7h-eyebrow">HINWEISE &amp; LÜCKEN</span>
+                <h3>Offene Prüfpunkte</h3>
+              </div>
+              <div id="v7HomeGaps"></div>
+            </article>
+
+            <article class="v7h-panel">
+              <div class="v7h-panel-head v7h-head-row">
+                <div>
+                  <span class="v7h-eyebrow">EREIGNISSTROM</span>
+                  <h3>Letzte Ereignisse</h3>
+                </div>
+                <button type="button" class="v7h-link-btn" id="v7HomeOpenNotifications">Alle anzeigen</button>
+              </div>
+              <ul class="v7h-ev-list" id="v7HomeEvents"></ul>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================ STATISTIC (LEGACY TELEMETRY OVERVIEW) ============================ -->
+      <section class="view" data-page="statistic" hidden aria-labelledby="viewTitle">
         <div class="hero">
           <div class="hero-copy">
             <p class="eyebrow">GEDEFENSE WINDOWS SECURITY FABRIC</p>
@@ -458,6 +556,9 @@
                 <div class="titan-section-head">
                   <div><p class="eyebrow">QUARANTINE VAULT</p><h3>Isoliert, verschlüsselt, prüfbar</h3><p>Titan sichert zuerst eine verschlüsselte Beweiskopie und entfernt das Original nur nach erfolgreicher Integritätsprüfung.</p></div>
                   <span id="titanQuarantineSummary" class="status-pill info">0 OBJEKTE</span>
+                </div>
+                <div class="action-row">
+                  <button type="button" id="titanQuarantinePurgeTemp" class="button ghost small">Alte Temp-Einträge bereinigen (&gt;30 T.)</button>
                 </div>
                 <div id="titanQuarantineList" class="titan-quarantine-list"></div>
                 <div id="titanQuarantineEmpty" class="titan-empty" hidden>Keine Objekte in Quarantäne. Neue unerwartete ausführbare Ingress-Objekte erscheinen hier nach einer Besitzerentscheidung oder einer aktiven Containment-Richtlinie.</div>
@@ -1350,11 +1451,12 @@
           <div class="page-actions">
             <select id="integrityInterval" aria-label="Integritätsintervall"><option value="12">Alle 12 Stunden</option><option value="24">Alle 24 Stunden</option></select>
             <button type="button" id="integrityToggle" class="button ghost">Überwachung aktivieren</button>
+            <button type="button" id="integrityCancel" class="button danger" hidden>Scan stoppen</button>
             <button type="button" id="integrityScan" class="button primary">Jetzt scannen</button>
           </div>
         </div>
         <div class="metric-grid" id="integrityMetrics"></div>
-        <article class="glass section-card"><div class="section-head"><div><p class="eyebrow">SCAN</p><h3 id="integrityProgressText">Noch keine Baseline</h3></div><span id="integrityState" class="status-pill info">DISABLED</span></div><div class="progress"><span id="integrityProgressBar"></span></div><p id="integritySchedule" class="muted"></p></article>
+        <article class="glass section-card"><div class="section-head"><div><p class="eyebrow">SCAN</p><h3 id="integrityProgressText">Noch keine Baseline</h3></div><span id="integrityState" class="status-pill info">DISABLED</span></div><div class="progress"><span id="integrityProgressBar"></span></div><p id="integritySchedule" class="muted"></p><p id="integrityLoadHint" class="muted">Hinweis: Ein vollständiger SHA-256-Scan liest mehrere GB auf allen festen Laufwerken und kann vorübergehend hohe CPU- und Datenträger-Auslastung verursachen.</p></article>
         <article class="glass table-card"><div class="section-head"><div><p class="eyebrow">ÄNDERUNGEN</p><h3>Erkannte Dateiveränderungen</h3></div><span id="integrityChangesCount" class="status-pill info">—</span></div><div class="table-wrap"><table><thead><tr><th>Typ</th><th>Datei</th><th>Alter Hash</th><th>Neuer Hash</th><th>Größe</th></tr></thead><tbody id="integrityRows"></tbody></table></div></article>
       </section>
 
@@ -1431,6 +1533,7 @@
           <div class="v6-whitelist-form">
             <input type="text" id="v6WhitelistInput" class="input" placeholder="C:\Program Files\App\app.exe oder 203.0.113.10 oder app.exe" autocomplete="off" spellcheck="false" aria-label="Programmpfad, .exe-Name oder Ziel-IP/CIDR">
             <button type="button" id="v6WhitelistAddBtn" class="button primary">Zur Whitelist hinzufügen</button>
+            <button type="button" id="v6SentinelSyncBtn" class="button ghost">Vertraute Sentinel-Apps übernehmen</button>
           </div>
           <div class="v6-whitelist-columns">
             <div>
@@ -1469,6 +1572,338 @@
           <article class="glass system-card"><span>PROTECTION POLICY</span><strong id="systemProtectionHealth">---</strong></article>
           <article class="glass system-card"><span>LETZTE BEREITSCHAFT</span><strong id="systemHealthChecked">---</strong><small id="systemHealthHealthy" class="mono muted"></small></article>
         </div>
+
+        <article class="al-panel pw-panel">
+          <div class="al-panel-head">
+            <div>
+              <p class="eyebrow">OPERATOR ACCESS · SCRYPT RFC 7914</p>
+              <h3>Operator-Passwort &amp; Sperre</h3>
+              <p>Schütze die lokale Oberfläche mit deinem eigenen Passwort statt dem zufälligen Operator-Key. Der Hintergrundschutz läuft jederzeit weiter.</p>
+            </div>
+            <div class="action-row">
+              <span id="pwStateBadge" class="status-pill warn">NICHT EINGERICHTET</span>
+              <button type="button" id="systemLockUi" class="button ghost small">Oberfläche sperren</button>
+            </div>
+          </div>
+          <div class="al-form">
+            <label id="pwCurrentWrap" class="al-field al-field-wide" hidden>
+              <span>Aktuelles Passwort (für Änderungen / Entfernen)</span>
+              <input id="pwCurrent" type="password" autocomplete="current-password">
+            </label>
+            <label class="al-field">
+              <span>Neues Passwort (min. 10 Zeichen)</span>
+              <input id="pwNew" type="password" autocomplete="new-password" placeholder="Mindestens 10 Zeichen">
+            </label>
+            <label class="al-field">
+              <span>Passwort bestätigen</span>
+              <input id="pwConfirm" type="password" autocomplete="new-password" placeholder="Wiederholen">
+            </label>
+            <label class="waf-toggle-row">
+              <input id="pwRequireOnOpen" type="checkbox" checked>
+              <span class="waf-toggle-copy">
+                <strong>Oberfläche beim Öffnen immer mit Passwort entsperren</strong>
+                <small>Gilt nur für die UI-Anmeldung; Dienst, Tray-Icon und Echtzeitschutz laufen durchgehend weiter.</small>
+              </span>
+            </label>
+          </div>
+          <div class="al-actions">
+            <button type="button" id="pwSaveBtn" class="button primary">Passwort speichern</button>
+            <button type="button" id="pwDisableBtn" class="button ghost" disabled>Passwort entfernen</button>
+          </div>
+          <p id="pwUpdatedNote" class="pw-updated">Noch kein Passwort gesetzt. Der Hintergrundschutz läuft unabhängig davon immer weiter.</p>
+          <p id="pwPanelFeedback" class="al-feedback" role="status" hidden></p>
+        </article>
+      </section>
+
+      <section class="view" data-page="agent-lease" hidden aria-labelledby="viewTitle">
+        <div class="page-head">
+          <div class="page-head-copy">
+            <p class="eyebrow">ZERO-MCP · LOOPBACK 127.0.0.1:17831 · ML-DSA-87</p>
+            <h2>KI-Agenten-Freigabe</h2>
+            <p class="muted">Erteile Antigravity oder DeepSeek eine befristete, jederzeit widerrufbare Freigabe (max. 12 Stunden). Ohne aktive Freigabe ist jeder Agentenzugriff gesperrt.</p>
+          </div>
+          <div class="action-row">
+            <span id="agentLeaseStateBadge" class="status-pill good">KEIN ZUGRIFF (0 AKTIV)</span>
+            <button type="button" id="agentLeaseRefresh" class="button ghost">Aktualisieren</button>
+          </div>
+        </div>
+
+        <div class="al-meta-strip">
+          <div class="al-meta-item"><span>Aktive Freigaben</span><strong id="agentLeaseActiveCount">0</strong></div>
+          <div class="al-meta-item"><span>Max. Laufzeit</span><strong id="agentLeaseMaxTtl">12 h</strong></div>
+          <div class="al-meta-item"><span>Endpunkt (Zero-MCP)</span><strong id="agentLeaseEndpoint">127.0.0.1:17831</strong></div>
+          <div class="al-meta-item"><span>Signaturverfahren</span><strong id="agentLeaseSignerAlg">ML-DSA-87</strong></div>
+        </div>
+
+        <div class="al-grid">
+          <article class="al-panel">
+            <div class="al-panel-head">
+              <div>
+                <p class="eyebrow">NEUE FREIGABE</p>
+                <h3>Befristetes Lease ausstellen</h3>
+                <p>Der Klartext-Token erscheint genau einmal nach dem Erstellen und wird serverseitig niemals gespeichert.</p>
+              </div>
+            </div>
+            <div class="al-form">
+              <label class="al-field">
+                <span>Agent / Plugin</span>
+                <select id="agentLeaseClient">
+                  <option value="antigravity">Antigravity (extensions/antigravity)</option>
+                  <option value="deepseek">DeepSeek (extensions/deepseek)</option>
+                </select>
+              </label>
+              <label class="al-field">
+                <span>Berechtigung</span>
+                <select id="agentLeaseScope">
+                  <option value="read">Nur Lesen (Empfohlen)</option>
+                  <option value="read,operate">Lesen + Betrieb (Scan/Reconcile)</option>
+                  <option value="read,policy">Lesen + Policy-Anpassung</option>
+                </select>
+              </label>
+              <label class="al-field">
+                <span>Laufzeit</span>
+                <select id="agentLeaseTTL">
+                  <option value="12">12 Stunden (Maximum)</option>
+                  <option value="4">4 Stunden</option>
+                  <option value="1">1 Stunde</option>
+                </select>
+              </label>
+              <label class="al-field">
+                <span>Bezeichnung (optional)</span>
+                <input id="agentLeaseLabel" type="text" maxlength="64" placeholder="z. B. Diagnose oder Audit">
+              </label>
+              <label class="al-field al-field-wide">
+                <span>Begründung für Evidenz-Protokoll (min. 8 Zeichen)</span>
+                <input id="agentLeaseReason" type="text" maxlength="256" placeholder="z. B. Befristete Analyse durch Operator freigegeben">
+              </label>
+            </div>
+            <div class="al-actions">
+              <button type="button" id="agentLeaseGrantBtn" class="button primary">Freigabe erstellen</button>
+              <button type="button" id="agentLeaseRevokeAll" class="button ghost" disabled>Alle widerrufen</button>
+            </div>
+            <p id="agentLeaseFeedback" class="al-feedback" role="status" hidden></p>
+            <div id="agentLeaseGranted" class="al-granted" hidden></div>
+          </article>
+
+          <div class="al-side-stack">
+            <article class="al-panel">
+              <div class="al-panel-head">
+                <div>
+                  <p class="eyebrow">AKTIVE LEASES</p>
+                  <h3>Laufende Agentenzugriffe</h3>
+                </div>
+              </div>
+              <div id="agentLeaseList" class="al-list"></div>
+              <p id="agentLeasePubHash" class="al-key-hash mono">Signer-Key SHA-256: —</p>
+            </article>
+
+            <article class="al-panel">
+              <div class="al-panel-head">
+                <div>
+                  <p class="eyebrow">OFFLINE-BLUEPRINT</p>
+                  <h3>AGENTS.md exportieren</h3>
+                  <p>Exportiert die auf dieses Windows-System zugeschnittene Agenten-Anweisung ohne externe KI-API.</p>
+                </div>
+              </div>
+              <div class="al-actions">
+                <button type="button" id="agentLeaseDownloadAgents" class="button ghost">AGENTS.md herunterladen</button>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="view" data-page="waf" hidden aria-labelledby="viewTitle">
+        <div class="page-head">
+          <div class="page-head-copy">
+            <p class="eyebrow">KILLERDOM L7 · REVERSE PROXY · OPT-IN</p>
+            <h2>Windows L7 WAF</h2>
+            <p class="muted">Lokaler HTTP/L7-Reverse-Proxy mit Killerdom-Signaturen, OWASP-Kernregeln, rekursivem Decoding und Rate-Limiting. Standardmäßig deaktiviert; Konfiguration wird persistent gespeichert und beim Neustart wiederhergestellt.</p>
+          </div>
+          <div class="action-row">
+            <span id="wafStateBadge" class="status-pill info">INAKTIV (OPT-IN)</span>
+            <button type="button" id="wafRefresh" class="button ghost">Aktualisieren</button>
+          </div>
+        </div>
+
+        <div class="al-meta-strip">
+          <div class="al-meta-item"><span>Anfragen</span><strong id="wafRequestsTotal">0</strong></div>
+          <div class="al-meta-item"><span>Geblockt</span><strong id="wafBlockedTotal">0</strong></div>
+          <div class="al-meta-item"><span>Rate-Limited</span><strong id="wafRateLimitedTotal">0</strong></div>
+          <div class="al-meta-item"><span>Regeln (Killerdom)</span><strong id="wafRulesSummary">0 (0 KD)</strong></div>
+        </div>
+
+        <div class="al-grid">
+          <article class="al-panel">
+            <div class="al-panel-head">
+              <div>
+                <p class="eyebrow">REVERSE PROXY</p>
+                <h3>Konfiguration &amp; Betrieb</h3>
+                <p>Schaltet den lokalen Proxy-Listener scharf. Erlaubt sind standardmäßig nur Loopback-Upstreams (Anti-SSRF / kein Open Proxy).</p>
+              </div>
+            </div>
+            <div class="al-form">
+              <label class="waf-toggle-row">
+                <input id="wafEnabled" type="checkbox">
+                <span class="waf-toggle-copy">
+                  <strong>L7 WAF aktivieren</strong>
+                  <small>Startet den Listener sofort und automatisch nach jedem Update/Neustart.</small>
+                </span>
+              </label>
+              <label class="al-field">
+                <span>Modus</span>
+                <select id="wafMode">
+                  <option value="block">Block (angreifende Requests sperren)</option>
+                  <option value="detect">Detect (nur erkennen &amp; protokollieren)</option>
+                </select>
+              </label>
+              <label class="al-field">
+                <span>Block-Score (1–250)</span>
+                <input id="wafBlockScore" type="number" min="1" max="250" value="85">
+              </label>
+              <label class="al-field">
+                <span>Listen-Adresse</span>
+                <input id="wafListenAddr" type="text" placeholder="127.0.0.1:18080">
+              </label>
+              <label class="al-field">
+                <span>Upstream-URL</span>
+                <input id="wafUpstreamUrl" type="text" placeholder="http://127.0.0.1:8080">
+              </label>
+              <label class="al-field al-field-wide">
+                <span>Zusätzlich erlaubte Upstream-Hosts (Komma-separiert, optional)</span>
+                <input id="wafAllowedHosts" type="text" placeholder="z. B. app.intern.local">
+              </label>
+              <label class="al-field">
+                <span>Max. Body (Bytes)</span>
+                <input id="wafMaxBodyBytes" type="number" min="1024" max="10485760" value="1048576">
+              </label>
+              <label class="al-field">
+                <span>Timeout (Sekunden)</span>
+                <input id="wafTimeoutSec" type="number" min="1" max="120" value="15">
+              </label>
+              <label class="al-field">
+                <span>Rate-Limit / Minute</span>
+                <input id="wafRatePerMin" type="number" min="1" max="60000" value="240">
+              </label>
+              <label class="al-field">
+                <span>Rate-Burst</span>
+                <input id="wafRateBurst" type="number" min="1" max="10000" value="60">
+              </label>
+            </div>
+            <div class="al-actions">
+              <button type="button" id="wafSaveBtn" class="button primary">Konfiguration speichern</button>
+            </div>
+            <p id="wafFeedback" class="al-feedback" role="status" hidden></p>
+          </article>
+
+          <div class="al-side-stack">
+            <article class="al-panel">
+              <div class="al-panel-head">
+                <div>
+                  <p class="eyebrow">DRY-RUN INSPECTOR</p>
+                  <h3>Request live testen</h3>
+                  <p>Prüft einen Beispiel-Request zustandslos gegen Killerdom- und OWASP-Regeln (ohne Upstream-Zugriff).</p>
+                </div>
+              </div>
+              <div class="al-form">
+                <label class="al-field">
+                  <span>Methode</span>
+                  <select id="wafInspectMethod">
+                    <option value="GET">GET</option>
+                    <option value="POST">POST</option>
+                    <option value="PUT">PUT</option>
+                    <option value="DELETE">DELETE</option>
+                  </select>
+                </label>
+                <label class="al-field">
+                  <span>Client-IP (optional)</span>
+                  <input id="wafInspectIp" type="text" placeholder="127.0.0.1">
+                </label>
+                <label class="al-field al-field-wide">
+                  <span>URI / Query</span>
+                  <input id="wafInspectUri" type="text" placeholder="/search?q=test">
+                </label>
+                <label class="al-field al-field-wide">
+                  <span>Body (optional)</span>
+                  <textarea id="wafInspectBody" placeholder="Optionaler Request-Body"></textarea>
+                </label>
+              </div>
+              <div class="al-actions">
+                <button type="button" id="wafInspectBtn" class="button ghost">Prüfen</button>
+              </div>
+              <div id="wafInspectResult" class="waf-result" hidden></div>
+            </article>
+
+            <article class="al-panel">
+              <div class="al-panel-head">
+                <div>
+                  <p class="eyebrow">EREIGNISSE</p>
+                  <h3>Letzte WAF-Entscheidungen</h3>
+                </div>
+              </div>
+              <div id="wafEventList" class="waf-event-list waf-event-scroll"></div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="view" data-page="guardian" hidden aria-labelledby="viewTitle">
+        <div class="page-head">
+          <div class="page-head-copy">
+            <p class="eyebrow">PQC COMPANION // READ-ONLY</p>
+            <h2>Guardian-App Kopplung</h2>
+            <p class="muted">Direkte TLS-1.3-PQC-Verbindung (<code>X25519MLKEM768</code> + <code>ML-DSA-87</code>) ohne Cloud und ohne eingehende Steuerbefehle.</p>
+          </div>
+          <span id="guardianStateText" class="status-pill info">DEAKTIVIERT</span>
+        </div>
+        <div class="guardian-grid">
+          <article class="guardian-card">
+            <h3>Sender-Konfiguration</h3>
+            <dl class="guardian-meta-kv">
+              <dt>Node-ID</dt><dd id="guardianNodeId">---</dd>
+              <dt>Protokoll</dt><dd id="guardianProtocol">vgt-guardian-msg-v1 · ML-DSA-87</dd>
+              <dt>Server-Key</dt><dd id="guardianServerKey">---</dd>
+              <dt>Clients</dt><dd id="guardianClientsCount">0 verbunden / 0 gekoppelt</dd>
+            </dl>
+            <p id="guardianListenError" class="mono" style="color:var(--vgt-crit);margin:0 0 10px;"></p>
+            <div class="guardian-form-row">
+              <label class="guardian-checkbox" for="guardianEnabled">
+                <input id="guardianEnabled" type="checkbox">
+                <span>Guardian-Listener aktivieren (Standard: Aus)</span>
+              </label>
+            </div>
+            <div class="guardian-form-row">
+              <label for="guardianListenAddr">Listen-Adresse (IP:Port)</label>
+              <input id="guardianListenAddr" type="text" value="0.0.0.0:9846" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="guardian-form-row">
+              <label for="guardianAdvertisedEndpoint">Advertised Endpoint (optional, für QR/Download)</label>
+              <input id="guardianAdvertisedEndpoint" type="text" placeholder="192.168.1.50:9846" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="guardian-actions">
+              <button type="button" id="guardianSaveConfig" class="button primary">Konfiguration speichern</button>
+            </div>
+          </article>
+
+          <article class="guardian-card">
+            <h3>Pairing (120s Einmal-Token)</h3>
+            <p id="guardianPairStatus" class="muted">Kein aktives Pairing-Fenster</p>
+            <div id="guardianQrContainer" class="guardian-qr-wrap" hidden></div>
+            <div id="guardianCompact" class="guardian-compact-box" hidden></div>
+            <div class="guardian-actions">
+              <button type="button" id="guardianPairStart" class="button primary">Pairing starten (QR)</button>
+              <button type="button" id="guardianPairDownload" class="button ghost" disabled>.vgtg.json laden</button>
+              <button type="button" id="guardianPairCancel" class="button danger" disabled>Abbrechen</button>
+            </div>
+          </article>
+
+          <article class="guardian-card">
+            <h3>Gekoppelte Geräte</h3>
+            <div id="guardianClients" class="guardian-client-list">
+              <p class="muted">Noch kein Guardian-Gerät gekoppelt.</p>
+            </div>
+          </article>
+        </div>
       </section>
 
       <div id="pageLive" class="visually-hidden" aria-live="polite"></div>
@@ -1488,9 +1923,19 @@
   <dialog id="authDialog" aria-labelledby="authTitle">
     <form method="dialog">
       <div class="dialog-head"><div><p class="eyebrow">OPERATOR ACCESS</p><h2 id="authTitle">Lokale Sitzung entsperren</h2></div></div>
-      <p class="dialog-copy">Der Operator-Key bleibt ausschließlich im Arbeitsspeicher dieses Browser-Tabs.</p>
-      <label><span>Operator-Key</span><input id="operatorKey" type="password" autocomplete="off" spellcheck="false"></label>
-      <div class="dialog-actions"><button value="cancel" class="button ghost">Abbrechen</button><button id="authSubmit" value="default" class="button primary">Entsperren</button></div>
+      <p id="authCopy" class="dialog-copy">Gib dein Operator-Passwort ein, um die Oberfläche zu entsperren. Der Hintergrundschutz läuft durchgehend weiter.</p>
+      <div id="authPasswordSection">
+        <label><span>Operator-Passwort</span><input id="operatorPassword" type="password" autocomplete="current-password" spellcheck="false"></label>
+        <div class="dialog-actions"><button value="cancel" class="button ghost">Abbrechen</button><button id="authPasswordSubmit" type="submit" class="button primary">Entsperren</button></div>
+      </div>
+      <p id="authSetupHint" class="dialog-copy" hidden>Kein Operator-Passwort gesetzt. Öffne die Oberfläche über GeDefense Security Center und lege unter System ein Passwort fest.</p>
+      <p id="authDialogFeedback" class="al-feedback is-bad" role="status" hidden></p>
+      <details id="authKeyFallback" class="pw-fallback">
+        <summary>Notfall-Zugang (Operator-Key)</summary>
+        <p class="dialog-copy">Falls du dein Passwort vergessen hast oder direkt über den Browser zugreifst. Der Key bleibt ausschließlich im Arbeitsspeicher dieses Tabs.</p>
+        <label><span>Operator-Key</span><input id="operatorKey" type="password" autocomplete="off" spellcheck="false"></label>
+        <div class="dialog-actions"><button id="authSubmit" value="default" class="button ghost">Mit Key entsperren</button></div>
+      </details>
     </form>
   </dialog>
 

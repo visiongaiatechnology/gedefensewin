@@ -145,6 +145,9 @@ func (collector *auditCollector) populateHostIdentity() {
 	default:
 		collector.markUnverified("WindowsBuild")
 	}
+	if collector.result.WindowsProductName != "" {
+		collector.result.WindowsProductName = normalizeWindowsProductName(collector.result.WindowsProductName, collector.result.WindowsBuild)
+	}
 }
 
 // sanitizeAuditText treats every registry string as untrusted display data. It

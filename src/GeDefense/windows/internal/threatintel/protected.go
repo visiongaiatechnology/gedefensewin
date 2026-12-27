@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	platformatomic "github.com/visiongaiatechnology/gedefense/windows/internal/platform/atomic"
 	"io"
 	"net/netip"
 	"os"
@@ -159,7 +160,7 @@ func writeProtectedPolicy(root string, key []byte, prefixes []netip.Prefix, upda
 	if err != nil {
 		return ProtectedNetworkPolicy{}, err
 	}
-	if err := atomicWrite(protectedPolicyPath(root), append(raw, '\n')); err != nil {
+	if err := platformatomic.WriteFile(protectedPolicyPath(root), ".vgt-ti-*.tmp", append(raw, '\n')); err != nil {
 		return ProtectedNetworkPolicy{}, err
 	}
 	return policy, nil

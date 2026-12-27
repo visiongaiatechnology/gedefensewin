@@ -464,3 +464,10 @@ func TestBeaconConcurrentObserve(t *testing.T) {
 		t.Fatalf("concurrent events total = %d, want 1600", status.EventsTotal)
 	}
 }
+
+func enabledStyxSettings() StyxSettings {
+	settings := DefaultStyxSettings()
+	settings.Enabled = true
+	settings.Mode = StyxModeObserve
+	return settings
+}

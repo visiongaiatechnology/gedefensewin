@@ -22,7 +22,7 @@
 //     (64 KiB), outbox entries (1024) and outbox bytes (4 MiB) all have hard
 //     upper bounds;
 //   - constant time: SPKI pins, checkpoint digests and key fingerprints are
-//     compared with crypto/subtle, signatures with ed25519.Verify;
+//     compared with crypto/subtle, signatures with pqc.Verify (ML-DSA-87);
 //   - crypto/rand only, no math/rand, no insecure TLS, no panics in library
 //     code, no logging of endpoints, paths or key material.
 //

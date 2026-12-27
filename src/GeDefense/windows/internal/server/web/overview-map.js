@@ -35,7 +35,7 @@ function clock(value, full = false) {
 
 function active() {
   return running && !paused && visible && !document.hidden &&
-    document.querySelector('[data-page].active')?.dataset.page === 'overview';
+    document.querySelector('[data-page].active')?.dataset.page === 'statistic';
 }
 
 function focusIP(ip) {

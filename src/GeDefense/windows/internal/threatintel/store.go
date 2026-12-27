@@ -7,11 +7,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	platformatomic "github.com/visiongaiatechnology/gedefense/windows/internal/platform/atomic"
 	"io"
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"time"
 )
 
@@ -28,7 +28,7 @@ func writeSourceSnapshot(root string, snapshot sourceSnapshot) error {
 	if err != nil {
 		return err
 	}
-	return atomicWrite(sourceSnapshotPath(root, snapshot.Key), append(payload, '\n'))
+	return platformatomic.WriteFile(sourceSnapshotPath(root, snapshot.Key), ".vgt-ti-*.tmp", append(payload, '\n'))
 }
 
 func readSourceSnapshot(root string, source Source) (sourceSnapshot, error) {
@@ -76,10 +76,20 @@ func writeEnforcementSnapshot(root string, generatedUTC time.Time, index *Index,
 	if err != nil {
 		return err
 	}
-	return atomicWrite(enforcementSnapshotPath(root), append(payload, '\n'))
+	return platformatomic.WriteFile(enforcementSnapshotPath(root), ".vgt-ti-*.tmp", append(payload, '\n'))
 }
 
 func digestIndicators(key string, action Action, indicators []string) string {
-	digest := sha256.Sum256([]byte(key + "\n" + string(action) + "\n" + strings.Join(indicators, "\n")))
-	return hex.EncodeToString(digest[:])
+	hasher := sha256.New()
+	_, _ = hasher.Write([]byte(key))
+	_, _ = hasher.Write([]byte{'\n'})
+	_, _ = hasher.Write([]byte(action))
+	_, _ = hasher.Write([]byte{'\n'})
+	for idx, value := range indicators {
+		if idx > 0 {
+			_, _ = hasher.Write([]byte{'\n'})
+		}
+		_, _ = hasher.Write([]byte(value))
+	}
+	return hex.EncodeToString(hasher.Sum(nil))
 }

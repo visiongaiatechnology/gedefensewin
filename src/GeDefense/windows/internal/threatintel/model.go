@@ -172,6 +172,7 @@ type sourceSnapshot struct {
 	Attribution      Attribution `json:"attribution"`
 	GenerationSHA256 string      `json:"generationSha256"`
 	Indicators       []string    `json:"indicators"`
+	indicatorCount   int
 	// Authority is the detached Ed25519 signed attestation for this exact
 	// generation (DP-FIND-002). It is embedded so a cached snapshot can be
 	// re-verified offline, without network access or the original feed body.

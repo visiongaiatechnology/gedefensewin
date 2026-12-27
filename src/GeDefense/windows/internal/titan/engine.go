@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -310,7 +311,13 @@ func (e *Engine) record(observation Observation) error {
 		e.sensorEvent(sensorID)
 	}
 	if observation.Authorization.AutoQuarantine {
-		go e.autoQuarantine(event)
+		if observation.Object.Change == malwareSignatureMatchChange {
+			// Synchronous containment for confirmed malware signatures prevents
+			// short-lived drops from surviving or executing before isolation.
+			e.autoQuarantine(event)
+		} else {
+			go e.autoQuarantine(event)
+		}
 	} else if (observation.Authorization.Status == TrustUnexpected || observation.Authorization.Status == TrustCompromised) && policy.Mode != ModeObserve {
 		e.scheduleArtifactOracle(event)
 	}
@@ -322,7 +329,24 @@ func (e *Engine) autoQuarantine(event Event) {
 		return
 	}
 	reason := "Automatische Quarantäne nach Titan-Richtlinie: unautorisierte ausführbare oder skriptfähige Datei"
+	if event.Object.Change == malwareSignatureMatchChange {
+		reason = "Automatische Malware-Quarantäne durch Titan-Echtzeitsignaturprüfung"
+	}
 	if _, err := e.quarantineEvent(event.ID, reason, "titan-policy"); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			e.appendSelfIntegrity("AUTO_QUARANTINE_ALREADY_REMOVED",
+				fmt.Sprintf("Objekt %q wurde bereits vor der Vault-Isolierung entfernt", event.Object.Name),
+				SeverityMedium, TrustTolerated)
+			return
+		}
+		if isVirusBlockedError(err) {
+			if remErr := removeRegularInfectedFile(event.Object.Path); remErr == nil || errors.Is(remErr, os.ErrNotExist) {
+				e.appendSelfIntegrity("AUTO_QUARANTINE_OS_REMOVED",
+					fmt.Sprintf("AV-gesperrte Malware-Datei %q entfernt (%v)", event.Object.Name, err),
+					SeverityHigh, TrustTolerated)
+				return
+			}
+		}
 		e.appendSelfIntegrity("AUTO_QUARANTINE_FAILED", err.Error(), SeverityHigh, TrustCompromised)
 	}
 }
@@ -405,6 +429,31 @@ func (e *Engine) ReviewQuarantine(id, note string) (QuarantineEntry, error) {
 	})
 	return entry, nil
 }
+
+// PurgeQuarantine permanently removes eligible stale quarantine objects and
+// records the summary in the tamper-evident Titan journal.
+func (e *Engine) PurgeQuarantine(olderThanDays int, onlyTemp bool, reason string) (int, int64, error) {
+	reason = strings.TrimSpace(reason)
+	if len(reason) < 8 || len(reason) > 512 {
+		return 0, 0, errors.New("titan purge reason boundary rejected")
+	}
+	purged, reclaimed, err := e.vault.PurgeStale(olderThanDays, onlyTemp, time.Now().UTC())
+	if err != nil {
+		return 0, 0, err
+	}
+	if purged > 0 {
+		_, _ = e.journal.Append(Observation{
+			Type: SeverityLowEventType(), Severity: SeverityLow,
+			Object:        Object{Kind: ObjectQuarantine, Path: "titan://quarantine/purge", Name: "bulk-purge"},
+			Authorization: Authorization{Status: TrustAuthorized, RiskClass: RiskTitan, PolicyMode: e.policy.Current().Mode, Reason: "Besitzer-Bereinigung der Quarantäne"},
+			Response:      Response{Action: "PURGE", State: "RECORDED", Detail: fmt.Sprintf("purged=%d bytes=%d onlyTemp=%v olderThanDays=%d reason=%s", purged, reclaimed, onlyTemp, olderThanDays, reason)},
+			Source:        "titan-owner", Health: "HEALTHY",
+		})
+	}
+	return purged, reclaimed, nil
+}
+
+func SeverityLowEventType() EventType { return EventReviewed }
 
 func (e *Engine) AcknowledgeEvent(eventID, note string) error {
 	if _, exists := e.journal.Find(eventID); !exists {
@@ -984,7 +1033,7 @@ func (e *Engine) scheduleArtifactOracle(event Event) {
 		return
 	}
 	switch strings.ToLower(filepath.Ext(event.Object.Path)) {
-	case ".exe", ".dll", ".sys", ".scr", ".msi", ".ps1", ".vbs", ".js", ".bat", ".cmd", ".hta", ".zip":
+	case ".exe", ".com", ".dll", ".sys", ".scr", ".msi", ".ps1", ".vbs", ".js", ".bat", ".cmd", ".hta", ".zip":
 	default:
 		return
 	}

@@ -398,6 +398,74 @@ func (v *Vault) Review(id, note string) (QuarantineEntry, error) {
 	return entry, nil
 }
 
+// PurgeStale permanently removes quarantined vault blobs and metadata whose
+// originals are already gone (and optionally older than olderThanDays), while
+// refusing to touch integrity-blocked entries or active originals. Returns the
+// number of purged entries and reclaimed bytes.
+func (v *Vault) PurgeStale(olderThanDays int, onlyTemp bool, now time.Time) (int, int64, error) {
+	if olderThanDays < 0 || olderThanDays > 3650 {
+		return 0, 0, errors.New("titan purge age boundary rejected")
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	var cutoff time.Time
+	if olderThanDays > 0 {
+		cutoff = now.Add(-time.Duration(olderThanDays) * 24 * time.Hour)
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	entries, err := os.ReadDir(v.root)
+	if err != nil {
+		return 0, 0, err
+	}
+	purged := 0
+	var reclaimed int64
+	for _, item := range entries {
+		if item.IsDir() || !strings.HasSuffix(item.Name(), ".json") {
+			continue
+		}
+		id := strings.TrimSuffix(item.Name(), ".json")
+		if !validQuarantineID(id) {
+			continue
+		}
+		if _, blocked := v.blockedReason(id); blocked {
+			continue
+		}
+		entry, readErr := v.readMetadata(id)
+		if readErr != nil {
+			continue
+		}
+		if !entry.OriginalGone && entry.State != "RESTORED" && entry.State != "RESTORED_DEGRADED" {
+			continue
+		}
+		if !cutoff.IsZero() && !entry.CreatedUTC.IsZero() && entry.CreatedUTC.After(cutoff) {
+			continue
+		}
+		if onlyTemp {
+			lower := strings.ToLower(entry.OriginalPath)
+			if !strings.Contains(lower, `\appdata\local\temp\`) && !strings.Contains(lower, `\windows\temp\`) {
+				continue
+			}
+		}
+		dataPath := filepath.Join(v.root, id+".bin")
+		if rmErr := os.Remove(dataPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			continue
+		}
+		if rmErr := os.Remove(v.metadataPath(id)); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			continue
+		}
+		// Best-effort cleanup of optional Zone.Identifier metadata sidecar.
+		_ = os.Remove(filepath.Join(v.root, id+".zone"))
+		purged++
+		reclaimed += entry.Size
+	}
+	if purged > 0 {
+		_ = v.recountUsageLocked()
+	}
+	return purged, reclaimed, nil
+}
+
 // Restore re-creates the isolated object at its authenticated original path.
 // The target is created through an exclusively opened, reparse-verified handle
 // (CREATE_NEW|OPEN_REPARSE_POINT on Windows), so it can neither overwrite an

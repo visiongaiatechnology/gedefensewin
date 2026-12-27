@@ -92,10 +92,12 @@ func TestEventLogChannelAllowlistRejectsArbitraryChannels(t *testing.T) {
 		}
 	}
 	for channel, expected := range map[string]string{
-		"Security":                 "Security",
-		"security":                 "Security",
-		defenderOperationalChannel: defenderOperationalChannel,
+		"Security":                                "Security",
+		"security":                                "Security",
+		defenderOperationalChannel:                defenderOperationalChannel,
 		strings.ToLower(defenderOperationalChannel): defenderOperationalChannel,
+		"Microsoft-Windows-PowerShell/Operational":  "Microsoft-Windows-PowerShell/Operational",
+		"microsoft-windows-powershell/operational":  "Microsoft-Windows-PowerShell/Operational",
 	} {
 		canonical, err := canonicalEventLogChannel(channel)
 		if err != nil || canonical != expected {

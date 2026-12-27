@@ -104,6 +104,15 @@ func TestReadNativeBaselineValidation(t *testing.T) {
 		t.Fatalf("baseline parse = %+v", parsed)
 	}
 
+	// PowerShell 5.1 writes UTF-8 BOM (EF BB BF); native reader must accept it.
+	bomValid := append([]byte{0xEF, 0xBB, 0xBF}, []byte(valid)...)
+	if err := os.WriteFile(filepath.Join(root, mhxPolicyBaselineFile), bomValid, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := engine.readNativeBaseline(context.Background()); err != nil {
+		t.Fatalf("UTF-8 BOM baseline written by PowerShell 5.1 rejected: %v", err)
+	}
+
 	// A tampered content change without a matching integrity hash must fail.
 	tampered := strings.Replace(valid, `"DefaultOutboundAction":"Allow"`, `"DefaultOutboundAction":"Block"`, 1)
 	if tampered == valid {
@@ -184,6 +193,16 @@ func TestNativeAppControlStatus(t *testing.T) {
 	}
 	if deployed.State != "DEPLOYED" || !deployed.Enforced || !deployed.KernelEnforcement || deployed.PolicyID == "" {
 		t.Fatalf("deployed state = %+v", deployed)
+	}
+
+	// PowerShell 5.1 writes UTF-8 BOM; native status must accept it instead of quarantining.
+	writeAppControlState(t, root, "\xEF\xBB\xBF"+`{"policyId":"{9A2F7C14-61A3-4D88-910B-564745360001}","enforced":false,"allowedApplications":0}`)
+	bomDeployed, err := engine.nativeAppControlStatus(ctx)
+	if err != nil || bomDeployed.State != "DEPLOYED" || bomDeployed.Enforced {
+		t.Fatalf("UTF-8 BOM app control state = %+v/%v", bomDeployed, err)
+	}
+	if matches, _ := filepath.Glob(filepath.Join(root, mhxAppControlDirectory, mhxAppControlStateFile+".corrupt-*")); len(matches) != 0 {
+		t.Fatalf("valid UTF-8 BOM app control state was quarantined: %v", matches)
 	}
 
 	writeAppControlState(t, root, `{"policyId":"dest","enforced":true,"allowedApplications":-1}`)

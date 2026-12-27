@@ -74,8 +74,13 @@ func ClassifyPersistence(observation PersistenceObservation) *Finding {
 		if systemPath {
 			return nil
 		}
-		severity, title = SeverityCritical, "IFEO-Debugger-Persistenz"
-		detail = "Image File Execution Options Debugger zeigt auf einen nicht-System-Pfad"
+		if isBenignUpdateNotificationIFEOTweak(observation.KeyPath, trimmedNoQuotes) {
+			severity, title = SeverityInfo, "IFEO-Weiterleitung (Update-Benachrichtigung)"
+			detail = "Bekannte Weiterleitung auf systray.exe ohne Argumente"
+		} else {
+			severity, title = SeverityCritical, "IFEO-Debugger-Persistenz"
+			detail = "Image File Execution Options Debugger zeigt auf einen nicht-System-Pfad"
+		}
 	case PersistenceSilentProcessExit:
 		if systemPath {
 			return nil
@@ -157,6 +162,23 @@ func commandTokenBase(value string) string {
 	}
 	trimmed = strings.Trim(trimmed, `"`)
 	return strings.ToLower(filepath.Base(trimmed))
+}
+
+func isBenignUpdateNotificationIFEOTweak(keyPath, debugger string) bool {
+	// Only downgrade an exact, argument-free "systray.exe" stub on the three
+	// non-security Windows Update notification executables. All other IFEO
+	// targets (lsass, utilman, sethc, defender, etc.) and any debugger with a
+	// custom path or arguments stay CRITICAL.
+	if !strings.EqualFold(strings.TrimSpace(debugger), "systray.exe") {
+		return false
+	}
+	target := strings.ToLower(filepath.Base(strings.TrimSpace(keyPath)))
+	switch target {
+	case "sihclient.exe", "musnotification.exe", "musnotificationux.exe":
+		return true
+	default:
+		return false
+	}
 }
 
 func isCanonicalSystemPath(path string) bool {

@@ -2,6 +2,7 @@
 package mhx
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -222,6 +223,19 @@ func (e *Engine) evaluateWFPBlock(event wfpBlockEvent) {
 					} else {
 						_ = e.ledger.Append("kinetic.correlate", "threat-ip-burst", "DETECTED_NOT_ENFORCED_BY_KINETIC")
 					}
+				} else if e.Mode() != "monitor" && e.kineticBlocker != nil && !match.Protected && isKineticBlockSafe(addr, e.protectedNetworkPrefixes(), activeManagementPeers()) {
+					installed, filterCount, blockErr := e.kineticBlocker.block(context.Background(), addr, event.TimestampUTC)
+					if blockErr != nil {
+						_ = e.ledger.Append("kinetic.block", event.RemoteIP, "wfp-install-failed: "+blockErr.Error())
+					} else if installed {
+						e.mu.Lock()
+						e.kineticIncidents[index].VerifiedWFPBlock = true
+						e.kineticIncidents[index].Classification = "KINETIC_WFP_INBOUND_BLOCKED"
+						e.mu.Unlock()
+						e.kineticBlockedCorrelations.Add(1)
+						_ = e.ledger.Append("kinetic.block", fmt.Sprintf("%s; filters=%d; ttl=%s", event.RemoteIP, filterCount, kineticBlockTTL), "WFP_INBOUND_BLOCKED")
+						e.notifyEvent(notificationKindKinetic, SeverityHigh, "Kinetic Inbound-Block aktiv", event.RemoteIP)
+					}
 				} else {
 					_ = e.ledger.Append("kinetic.observe", "wfp-blocked-ingress-burst", "OBSERVE_ONLY")
 				}
@@ -407,6 +421,20 @@ func networkFindingID(event networkEvent) string {
 	payload := fmt.Sprintf("%d\x00%s\x00%d\x00%s", event.PID, event.RemoteIP, event.RemotePort, event.TimestampUTC.Format(time.RFC3339Nano))
 	digest := sha256.Sum256([]byte(payload))
 	return hex.EncodeToString(digest[:16])
+}
+
+func (e *Engine) protectedNetworkPrefixes() []netip.Prefix {
+	if e == nil || e.feeds == nil {
+		return nil
+	}
+	raw := e.feeds.ProtectedNetworkPolicy().Prefixes
+	out := make([]netip.Prefix, 0, len(raw))
+	for _, s := range raw {
+		if p, err := netip.ParsePrefix(s); err == nil {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func attackStoryID(analysisID string, event networkEvent) string {

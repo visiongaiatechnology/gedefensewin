@@ -226,10 +226,10 @@ func registryEnumValues(root syscall.Handle, path string) (map[string]registryVa
 	}
 	defer func() { _ = syscall.RegCloseKey(handle) }()
 	values := make(map[string]registryValue)
+	nameBuffer := make([]uint16, 512)
+	dataBuffer := make([]byte, maxRegistryValueBytes)
 	for index := uint32(0); ; index++ {
-		nameBuffer := make([]uint16, 512)
 		nameSize := uint32(len(nameBuffer))
-		dataBuffer := make([]byte, maxRegistryValueBytes)
 		dataSize := uint32(len(dataBuffer))
 		var valueType uint32
 		result, _, callErr := procRegEnumValue.Call(uintptr(handle), uintptr(index),
@@ -454,7 +454,6 @@ func secureBootState() (*bool, string) {
 }
 
 func (e *Engine) scanPersistence(ctx context.Context) {
-	e.markSensor("persistence", SensorDegraded, "Persistenz-Inventar wird aufgebaut.")
 	recordFailed := false
 	record := func(observation Observation) {
 		if err := e.record(observation); err != nil {
@@ -644,7 +643,7 @@ func newRunValueObservation(eventType EventType, severity Severity, name, comman
 // bounded inspector; oversized or unreadable images stay unhashed instead of
 // blocking the persistence sensor.
 func titanPersistenceImageHash(path string) string {
-	hash, _, _, tooLarge, err := inspectTitanFile(path)
+	hash, _, _, tooLarge, _, err := inspectTitanFile(path, classifyFile(path))
 	if err != nil || tooLarge {
 		return ""
 	}

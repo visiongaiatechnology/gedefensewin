@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -343,6 +345,51 @@ func TestNewServerRejectsHostileConfig(t *testing.T) {
 	for index, config := range cases {
 		if _, err := NewServer(config); err == nil {
 			t.Fatalf("case %d: invalid config accepted", index)
+		}
+	}
+}
+
+func TestPipeIdleWaitDoesNotLeakOverlappedIRPsOrCorruptHeap(t *testing.T) {
+	server := startTestServer(t, Config{MaxInstances: 2})
+	// Allocate a pool of live 28..32-byte (sizeclass 4, noscan) strings matching
+	// the exact allocation class of syscall.Overlapped on windows/amd64.
+	templates := []string{
+		`"RealTimeProtectionEnabled":`,
+		`"OnAccessProtectionEnabled":`,
+		`"AntivirusSignatureVersion":`,
+		`"AntivirusSignatureLastUpdated":`,
+		`2026-12-26T13:12:37.3005741Z`,
+	}
+	live := make([]string, 0, 2000)
+	for i := 0; i < 400; i++ {
+		for _, tpl := range templates {
+			// Force distinct heap allocations.
+			buf := make([]byte, len(tpl))
+			copy(buf, tpl)
+			live = append(live, string(buf))
+		}
+	}
+
+	// Sit idle across >12 connectPollMilliseconds (50ms) cycles while forcing GC.
+	// Previously every 50ms timeout leaked a dangling OVERLAPPED pointer into npfs.sys.
+	for i := 0; i < 8; i++ {
+		time.Sleep(85 * time.Millisecond)
+		runtime.GC()
+	}
+
+	client := dialTestClient(t, server)
+	conn := acceptWithTimeout(t, server)
+	_ = syscall.CloseHandle(client)
+	_ = conn.Close()
+	if err := server.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	runtime.GC()
+	time.Sleep(25 * time.Millisecond)
+
+	for i, s := range live {
+		if strings.IndexByte(s, 0) >= 0 {
+			t.Fatalf("heap corruption detected in sizeclass-4 string[%d]: %q", i, s)
 		}
 	}
 }

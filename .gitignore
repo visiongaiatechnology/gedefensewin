@@ -9,6 +9,7 @@
 /dist/
 /src/GeDefense/windows/work/
 /src/GeDefense/windows/cmd/gedefense-installer/bundle/
+/src/**/target/
 *.exe
 *.dll
 *.sys
@@ -59,6 +60,7 @@ dashboard.token
 mode.json
 threat-intelligence.json
 windows-policy-baseline.json
+*.vgt-agent.json
 *.jsonl
 *.dmp
 

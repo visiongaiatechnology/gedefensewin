@@ -11,6 +11,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -301,5 +303,29 @@ func readBoundedResult(path string) (result Result, err error) {
 	if err := json.Unmarshal(bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf}), &result); err != nil {
 		return Result{}, errors.New("hardening result decoding failed")
 	}
+	result.WindowsProductName = normalizeWindowsProductName(result.WindowsProductName, result.WindowsBuild)
 	return result, nil
+}
+
+// normalizeWindowsProductName corrects Microsoft's legacy registry ProductName
+// value on Windows 11 client systems (CurrentVersion\ProductName remains
+// "Windows 10 ..." for builds >= 22000). Server editions are left untouched.
+func normalizeWindowsProductName(productName, build string) string {
+	trimmed := strings.TrimSpace(productName)
+	if trimmed == "" {
+		return ""
+	}
+	lower := strings.ToLower(trimmed)
+	if strings.Contains(lower, "server") || !strings.HasPrefix(lower, "windows 10 ") {
+		return trimmed
+	}
+	buildHead := strings.TrimSpace(build)
+	if dot := strings.IndexByte(buildHead, '.'); dot >= 0 {
+		buildHead = buildHead[:dot]
+	}
+	buildNum, err := strconv.Atoi(buildHead)
+	if err != nil || buildNum < 22000 {
+		return trimmed
+	}
+	return "Windows 11 " + trimmed[len("Windows 10 "):]
 }

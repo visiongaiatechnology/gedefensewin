@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	platformatomic "github.com/visiongaiatechnology/gedefense/windows/internal/platform/atomic"
 	"io"
 	"os"
 	"path/filepath"
@@ -750,7 +751,7 @@ func (service *Service) commit(activeProfileID string, values map[string]map[str
 		return fmt.Errorf("%w: settings encoding failed", ErrPersistence)
 	}
 	payload = append(payload, '\n')
-	if err := atomicWrite(service.path, payload); err != nil {
+	if err := platformatomic.WriteFile(service.path, ".vgt-settings-*.tmp", payload); err != nil {
 		return fmt.Errorf("%w: atomic settings commit failed", ErrPersistence)
 	}
 	service.mu.Lock()

@@ -227,10 +227,11 @@ type SensorStatus struct {
 
 // WatchRoot is one recursive file-system collection boundary.
 type WatchRoot struct {
-	Path   string    `json:"path"`
-	Class  RiskClass `json:"class"`
-	Active bool      `json:"active"`
-	Error  string    `json:"error,omitempty"`
+	Path    string    `json:"path"`
+	Class   RiskClass `json:"class"`
+	Active  bool      `json:"active"`
+	Shallow bool      `json:"shallow,omitempty"`
+	Error   string    `json:"error,omitempty"`
 }
 
 // Permit is a short-lived, scoped owner authorization. It is deliberately

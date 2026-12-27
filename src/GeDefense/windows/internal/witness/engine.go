@@ -20,7 +20,6 @@ package witness
 
 import (
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"sync"
@@ -126,8 +125,8 @@ func New(settings Settings, keyProvider KeyProvider, ledger LedgerSource, opts .
 	if keyProvider == nil {
 		return nil, fmt.Errorf("%w: an enabled witness requires a key provider", ErrKeyProvider)
 	}
-	publicKey := keyProvider.Ed25519PublicKey()
-	if len(publicKey) != ed25519.PublicKeySize || PublicKeyFingerprint(publicKey) == "" {
+	publicKey := keyProvider.SigningPublicKey()
+	if publicKey == nil || PublicKeyFingerprint(publicKey) == "" {
 		return nil, fmt.Errorf("%w: checkpoint public key is invalid", ErrKeyProvider)
 	}
 	outboxKey := keyProvider.OutboxKey()

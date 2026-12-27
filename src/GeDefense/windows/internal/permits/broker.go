@@ -2,7 +2,6 @@
 package permits
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -15,11 +14,13 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/visiongaiatechnology/gedefense/windows/internal/pqc"
 )
 
 const (
 	SchemaV1        = "vgt-gedefense-permit-v1"
-	SignatureDomain = "VGT-GEDEFENSE-PERMIT-V1\x00"
+	SignatureDomain = "VGT-GEDEFENSE-PERMIT-V1\n"
 
 	TrustAuthorized  = "AUTHORIZED"
 	TrustTolerated   = "TOLERATED"
@@ -91,8 +92,8 @@ func IsNonSuppressible(ruleID string) bool {
 type Broker struct {
 	mu       sync.Mutex
 	path     string
-	privKey  ed25519.PrivateKey
-	pubKey   ed25519.PublicKey
+	privKey  *pqc.PrivateKey
+	pubKey   *pqc.PublicKey
 	permits  map[string]PermitV1
 	reviews  map[string]ReviewItem
 	legacyOK func(path string) bool
@@ -105,17 +106,21 @@ type brokerDiskState struct {
 	Reviews []ReviewItem `json:"reviews"`
 }
 
-// Open constructs or reloads a persistent PermitV1 broker.
-func Open(storePath string, priv ed25519.PrivateKey) (*Broker, error) {
+// Open constructs or reloads a persistent PermitV1 broker using ML-DSA-87.
+func Open(storePath string, priv *pqc.PrivateKey) (*Broker, error) {
 	b := &Broker{
 		path:    storePath,
 		permits: make(map[string]PermitV1, 32),
 		reviews: make(map[string]ReviewItem, 32),
 		now:     time.Now,
 	}
-	if len(priv) == ed25519.PrivateKeySize {
+	if priv != nil {
+		pub, err := priv.PublicKey()
+		if err != nil {
+			return nil, err
+		}
 		b.privKey = priv
-		b.pubKey = priv.Public().(ed25519.PublicKey)
+		b.pubKey = pub
 	}
 	if storePath != "" {
 		if err := b.load(); err != nil {
@@ -179,12 +184,15 @@ func (b *Broker) Issue(p PermitV1) (PermitV1, error) {
 	if p.ValidUntil.Before(p.ValidFrom) {
 		return PermitV1{}, errors.New("permit expiry precedes valid_from")
 	}
-	if len(b.privKey) == ed25519.PrivateKeySize {
+	if b.privKey != nil {
 		sigPayload := canonicalSigningDoc(p)
-		sig := ed25519.Sign(b.privKey, sigPayload)
+		sig, err := pqc.Sign(b.privKey, SignatureDomain, sigPayload)
+		if err != nil {
+			return PermitV1{}, fmt.Errorf("sign permit with ML-DSA-87: %w", err)
+		}
 		p.Signature = base64.RawURLEncoding.EncodeToString(sig)
 		if p.Signer == "" {
-			p.Signer = "vgt-gedefense-windows-local"
+			p.Signer = "vgt-gedefense-windows-local-mldsa87"
 		}
 	} else {
 		p.TrustLevel = TrustAnalystMode
@@ -243,12 +251,13 @@ func (b *Broker) Allows(ruleID, category, targetPath, liveSHA256 string) bool {
 			if containsFold(p.AutoInvalidateOn, "binary_changed") {
 				p.Revoked = true
 				b.permits[id] = p
+				_ = b.saveLocked()
 			}
 			continue
 		}
-		if len(b.pubKey) == ed25519.PublicKeySize && p.Signature != "absent" {
+		if b.pubKey != nil && p.Signature != "absent" {
 			rawSig, err := base64.RawURLEncoding.DecodeString(p.Signature)
-			if err != nil || !ed25519.Verify(b.pubKey, canonicalSigningDoc(p), rawSig) {
+			if err != nil || pqc.Verify(b.pubKey, SignatureDomain, canonicalSigningDoc(p), rawSig) != nil {
 				continue
 			}
 		}
@@ -327,6 +336,44 @@ func (b *Broker) AckReview(id string) bool {
 	return true
 }
 
+// AckReviewsBatch acknowledges multiple review items (or all unacked items when
+// ackAll is true) in a single atomic disk write so bulk cleanup never exhausts
+// the per-request replay guard or rate budget.
+func (b *Broker) AckReviewsBatch(ids []string, ackAll bool) int {
+	if b == nil {
+		return 0
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	changed := 0
+	if ackAll {
+		for id, item := range b.reviews {
+			if !item.Acked {
+				item.Acked = true
+				b.reviews[id] = item
+				changed++
+			}
+		}
+	} else {
+		for _, raw := range ids {
+			id := strings.TrimSpace(raw)
+			if id == "" {
+				continue
+			}
+			item, ok := b.reviews[id]
+			if ok && !item.Acked {
+				item.Acked = true
+				b.reviews[id] = item
+				changed++
+			}
+		}
+	}
+	if changed > 0 {
+		_ = b.saveLocked()
+	}
+	return changed
+}
+
 // DismissReview removes a review item.
 func (b *Broker) DismissReview(id string) bool {
 	if b == nil {
@@ -378,10 +425,34 @@ func containsFold(list []string, target string) bool {
 }
 
 func canonicalSigningDoc(p PermitV1) []byte {
-	hash := sha256.Sum256([]byte(fmt.Sprintf("%s|%s|%s|%s|%s|%s|%s|%d|%d",
-		p.Schema, p.PermitID, p.TrustLevel, p.SHA256, strings.ToLower(p.Path),
-		strings.Join(p.Scope.Rules, ","), strings.Join(p.Scope.Categories, ","),
-		p.ValidFrom.Unix(), p.ValidUntil.Unix())))
+	canonical, _ := json.Marshal(struct {
+		Schema           string   `json:"schema"`
+		PermitID         string   `json:"permit_id"`
+		TrustLevel       string   `json:"trust_level"`
+		SHA256           string   `json:"sha256"`
+		Path             string   `json:"path"`
+		AllowedParents   []string `json:"allowed_parents"`
+		Rules            []string `json:"rules"`
+		Categories       []string `json:"categories"`
+		PathPrefixes     []string `json:"path_prefixes"`
+		AutoInvalidateOn []string `json:"auto_invalidate_on"`
+		ValidFrom        int64    `json:"valid_from"`
+		ValidUntil       int64    `json:"valid_until"`
+	}{
+		Schema:           p.Schema,
+		PermitID:         p.PermitID,
+		TrustLevel:       p.TrustLevel,
+		SHA256:           strings.ToLower(p.SHA256),
+		Path:             strings.ToLower(p.Path),
+		AllowedParents:   p.AllowedParents,
+		Rules:            p.Scope.Rules,
+		Categories:       p.Scope.Categories,
+		PathPrefixes:     p.Scope.PathPrefixes,
+		AutoInvalidateOn: p.AutoInvalidateOn,
+		ValidFrom:        p.ValidFrom.Unix(),
+		ValidUntil:       p.ValidUntil.Unix(),
+	})
+	hash := sha256.Sum256(canonical)
 	doc := make([]byte, len(SignatureDomain)+len(hash))
 	copy(doc, SignatureDomain)
 	copy(doc[len(SignatureDomain):], hash[:])
@@ -430,9 +501,28 @@ func (b *Broker) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	tmp := b.path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+	tmpFile, err := os.CreateTemp(filepath.Dir(b.path), ".permits-*.tmp")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, b.path)
+	tmp := tmpFile.Name()
+	if err := tmpFile.Chmod(0o600); err != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if _, err := tmpFile.Write(raw); err != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, b.path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }

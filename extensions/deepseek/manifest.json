@@ -1,0 +1,17 @@
+{
+  "schema": "vgt-agent-extension-v1",
+  "id": "gedefense-windows-v7-deepseek",
+  "name": "GeDefense Windows V7 (DeepSeek 12h Lease)",
+  "version": "7.0.0",
+  "client": "deepseek",
+  "transport": "loopback-http-lease",
+  "mcp": false,
+  "endpoint": "http://127.0.0.1:17831",
+  "auth_header": "X-VGT-Agent-Lease",
+  "max_ttl_seconds": 43200,
+  "signer_alg": "ML-DSA-87",
+  "entrypoint": "tools/gedefense_bridge.mjs",
+  "instructions": "AGENTS.md",
+  "allowed_scopes": ["read", "operate", "policy"],
+  "description": "Zero-MCP local bridge for DeepSeek agents. Requires an operator-approved, ML-DSA-87-signed 12-hour Agent Lease (.vgt-agent.json) from GeDefense Windows V7."
+}

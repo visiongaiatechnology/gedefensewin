@@ -246,8 +246,10 @@ func readDefenderManagementStatus(collector *auditCollector) (defenderManagement
 }
 
 // defenderMpClientPath validates the engine-supplied platform directory before
-// it is used as a DLL path. The path must be absolute, live below
-// %ProgramData%\Microsoft\Windows Defender\Platform and name MpClient.dll.
+// it is used as a DLL path. The path must be absolute, name MpClient.dll and
+// live strictly inside one of the two canonical Microsoft Defender directories:
+// %ProgramData%\Microsoft\Windows Defender\Platform (updated platform) or
+// %ProgramFiles%\Windows Defender (inbox LTSC/Windows 11 installation).
 func defenderMpClientPath(installLocation string) (string, error) {
 	installLocation = strings.TrimSpace(installLocation)
 	if installLocation == "" || len(installLocation) > 512 || strings.IndexByte(installLocation, 0) >= 0 {
@@ -256,14 +258,25 @@ func defenderMpClientPath(installLocation string) (string, error) {
 	if !filepath.IsAbs(installLocation) {
 		return "", errors.New("defender platform location is not absolute")
 	}
-	programData := strings.TrimSpace(os.Getenv("ProgramData"))
-	if programData == "" || !filepath.IsAbs(programData) {
-		return "", errors.New("ProgramData location unavailable")
-	}
-	platformRoot := filepath.Clean(filepath.Join(programData, "Microsoft", "Windows Defender", "Platform"))
 	cleaned := filepath.Clean(installLocation)
-	if !strings.HasPrefix(strings.ToLower(cleaned)+string(os.PathSeparator), strings.ToLower(platformRoot)+string(os.PathSeparator)) {
-		return "", fmt.Errorf("defender platform location %q is outside the platform root", cleaned)
+	cleanedLower := strings.ToLower(cleaned)
+	allowed := false
+	if programData := strings.TrimSpace(os.Getenv("ProgramData")); programData != "" && filepath.IsAbs(programData) {
+		platformRoot := strings.ToLower(filepath.Clean(filepath.Join(programData, "Microsoft", "Windows Defender", "Platform")))
+		if strings.HasPrefix(cleanedLower+string(os.PathSeparator), platformRoot+string(os.PathSeparator)) {
+			allowed = true
+		}
+	}
+	if !allowed {
+		if programFiles := strings.TrimSpace(os.Getenv("ProgramFiles")); programFiles != "" && filepath.IsAbs(programFiles) {
+			inboxRoot := strings.ToLower(filepath.Clean(filepath.Join(programFiles, "Windows Defender")))
+			if cleanedLower == inboxRoot {
+				allowed = true
+			}
+		}
+	}
+	if !allowed {
+		return "", fmt.Errorf("defender platform location %q is outside canonical Defender roots", cleaned)
 	}
 	dllPath := filepath.Join(cleaned, "MpClient.dll")
 	if !strings.EqualFold(filepath.Base(dllPath), "MpClient.dll") {

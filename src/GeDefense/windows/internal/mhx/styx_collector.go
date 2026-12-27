@@ -48,7 +48,7 @@ type StyxFlowSource interface {
 type win32StyxFlowSource struct{}
 
 func (win32StyxFlowSource) TCPConnections() ([]winapi.TCPConnection, error) {
-	return winapi.TCPConnections()
+	return winapi.TCPTableAll()
 }
 
 func (win32StyxFlowSource) EnableDataEstats(connection winapi.TCPConnection) error {
@@ -282,6 +282,30 @@ func (c *StyxCollector) Poll(ctx context.Context) ([]StyxFlowSample, error) {
 		}
 	}
 	c.counters.Connections += uint64(len(connections))
+	// Snapshot (PID, LocalPort) and (ImageName, LocalPort) pairs in LISTEN
+	// state from the same table read so accepted inbound server sockets
+	// (including forked same-binary workers such as OpenSSH sshd.exe on :22)
+	// are tagged honestly as inbound without ever granting a cross-process
+	// exemption to an unrelated binary.
+	type listenKey struct {
+		pid  uint32
+		port uint16
+	}
+	type listenImageKey struct {
+		image string
+		port  uint16
+	}
+	listenPorts := make(map[listenKey]struct{}, 16)
+	listenImages := make(map[listenImageKey]struct{}, 16)
+	for index := range connections {
+		conn := connections[index]
+		if conn.State == winapi.TCPStateListen && conn.PID != 0 && conn.LocalPort != 0 {
+			listenPorts[listenKey{pid: conn.PID, port: conn.LocalPort}] = struct{}{}
+			if img, _ := c.resolveProcess(int(conn.PID)); img != "" {
+				listenImages[listenImageKey{image: strings.ToLower(img), port: conn.LocalPort}] = struct{}{}
+			}
+		}
+	}
 	for index := range connections {
 		if ctx != nil && ctx.Err() != nil {
 			break
@@ -331,6 +355,10 @@ func (c *StyxCollector) Poll(ctx context.Context) ([]StyxFlowSample, error) {
 			continue
 		}
 		remote := connection.RemoteAddr.Unmap()
+		_, isInbound := listenPorts[listenKey{pid: connection.PID, port: connection.LocalPort}]
+		if !isInbound && procName != "" {
+			_, isInbound = listenImages[listenImageKey{image: strings.ToLower(procName), port: connection.LocalPort}]
+		}
 		samples = append(samples, StyxFlowSample{
 			PID:                    int(connection.PID),
 			Remote:                 remote,
@@ -342,6 +370,7 @@ func (c *StyxCollector) Poll(ctx context.Context) ([]StyxFlowSample, error) {
 			TxObservationAvailable: true,
 			RxObservationAvailable: true,
 			DNSSeen:                c.hasRecentDNSForFlowLocked(int(connection.PID), procPath, now),
+			Inbound:                isInbound,
 			Timestamp:              now,
 			Comm:                   procName,
 			ProcessPath:            procPath,

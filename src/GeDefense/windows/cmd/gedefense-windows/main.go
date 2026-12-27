@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 
 	"github.com/visiongaiatechnology/gedefense/windows/internal/app"
 	"github.com/visiongaiatechnology/gedefense/windows/internal/launcher"
@@ -52,6 +53,8 @@ func main() {
 		return
 	}
 	if *console {
+		debug.SetGCPercent(40)
+		debug.SetMemoryLimit(96 << 20)
 		runner := func(stop <-chan struct{}) error {
 			if migErr := app.MigrateLegacyEvidenceOnStartup(); migErr != nil {
 				log.Printf("legacy evidence startup migration warning: %v", migErr)
@@ -60,6 +63,7 @@ func main() {
 			if createErr != nil {
 				return createErr
 			}
+			debug.FreeOSMemory()
 			return application.Run(stop)
 		}
 		if err := service.RunConsole(runner); err != nil {
@@ -67,6 +71,8 @@ func main() {
 		}
 		return
 	}
+	debug.SetGCPercent(40)
+	debug.SetMemoryLimit(96 << 20)
 	if err := service.RunWithReady("VGTGeDefense", func(stop <-chan struct{}, ready func()) error {
 		if migErr := app.MigrateLegacyEvidenceOnStartup(); migErr != nil {
 			log.Printf("legacy evidence startup migration warning: %v", migErr)
@@ -75,6 +81,7 @@ func main() {
 		if createErr != nil {
 			return createErr
 		}
+		debug.FreeOSMemory()
 		return application.RunWithReady(stop, ready)
 	}); err != nil {
 		log.Fatal(err)

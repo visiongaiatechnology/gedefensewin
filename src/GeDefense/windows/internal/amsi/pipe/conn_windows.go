@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"runtime"
 	"syscall"
 	"time"
 	"unsafe"
@@ -150,15 +151,24 @@ func (connection *Conn) readSome(buffer []byte, deadline time.Time) (uint32, err
 	var transferred uint32
 	err := syscall.ReadFile(connection.handle, buffer, &transferred, &overlapped)
 	if err == nil {
+		runtime.KeepAlive(buffer)
+		runtime.KeepAlive(&overlapped)
 		return transferred, nil
 	}
 	if !errors.Is(err, syscall.Errno(errorIOPending)) {
+		runtime.KeepAlive(buffer)
+		runtime.KeepAlive(&overlapped)
 		return 0, fmt.Errorf("amsi pipe: ReadFile: %w", err)
 	}
 	if waitErr := connection.await(&overlapped, deadline); waitErr != nil {
+		runtime.KeepAlive(buffer)
+		runtime.KeepAlive(&overlapped)
 		return 0, waitErr
 	}
-	return connection.result(&overlapped)
+	n, resErr := connection.result(&overlapped)
+	runtime.KeepAlive(buffer)
+	runtime.KeepAlive(&overlapped)
+	return n, resErr
 }
 
 func (connection *Conn) writeSome(buffer []byte, deadline time.Time) (uint32, error) {
@@ -169,15 +179,24 @@ func (connection *Conn) writeSome(buffer []byte, deadline time.Time) (uint32, er
 	var transferred uint32
 	err := syscall.WriteFile(connection.handle, buffer, &transferred, &overlapped)
 	if err == nil {
+		runtime.KeepAlive(buffer)
+		runtime.KeepAlive(&overlapped)
 		return transferred, nil
 	}
 	if !errors.Is(err, syscall.Errno(errorIOPending)) {
+		runtime.KeepAlive(buffer)
+		runtime.KeepAlive(&overlapped)
 		return 0, fmt.Errorf("amsi pipe: WriteFile: %w", err)
 	}
 	if waitErr := connection.await(&overlapped, deadline); waitErr != nil {
+		runtime.KeepAlive(buffer)
+		runtime.KeepAlive(&overlapped)
 		return 0, waitErr
 	}
-	return connection.result(&overlapped)
+	n, resErr := connection.result(&overlapped)
+	runtime.KeepAlive(buffer)
+	runtime.KeepAlive(&overlapped)
+	return n, resErr
 }
 
 func (connection *Conn) prepare(overlapped *syscall.Overlapped) error {
@@ -200,6 +219,7 @@ func (connection *Conn) await(overlapped *syscall.Overlapped, deadline time.Time
 		}
 		event, err := syscall.WaitForSingleObject(connection.event, milliseconds)
 		if err != nil {
+			_ = cancelAndReapOverlapped(connection.handle, overlapped)
 			return fmt.Errorf("amsi pipe: WaitForSingleObject: %w", err)
 		}
 		switch event {
@@ -208,28 +228,18 @@ func (connection *Conn) await(overlapped *syscall.Overlapped, deadline time.Time
 		case waitTimeout:
 			continue
 		default:
+			_ = cancelAndReapOverlapped(connection.handle, overlapped)
 			return fmt.Errorf("amsi pipe: unexpected wait state %d", event)
 		}
 	}
 }
 
-// cancel aborts and reaps the pending operation so the handle can be closed
-// afterwards without leaving kernel I/O referencing the OVERLAPPED structure.
+// cancel aborts and synchronously reaps the pending operation so the handle can
+// be closed afterwards without leaving kernel I/O referencing the OVERLAPPED
+// structure or caller buffer.
 func (connection *Conn) cancel(overlapped *syscall.Overlapped) error {
-	cancelErr := syscall.CancelIoEx(connection.handle, overlapped)
-	if cancelErr != nil && !errors.Is(cancelErr, syscall.Errno(errorNotFound)) {
-		return fmt.Errorf("%w: cancel: %v", ErrTimeout, cancelErr)
-	}
-	if cancelErr == nil {
-		event, waitErr := syscall.WaitForSingleObject(connection.event, 1000)
-		if waitErr != nil || event != waitObject0 {
-			return ErrTimeout
-		}
-		var transferred uint32
-		if resultErr := getOverlappedResult(connection.handle, overlapped, &transferred); resultErr != nil &&
-			!errors.Is(resultErr, syscall.Errno(errorOperationAborted)) {
-			return ErrTimeout
-		}
+	if err := cancelAndReapOverlapped(connection.handle, overlapped); err != nil {
+		return fmt.Errorf("%w: cancel: %v", ErrTimeout, err)
 	}
 	return ErrTimeout
 }

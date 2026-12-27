@@ -2,15 +2,15 @@
 package permits
 
 import (
-	"crypto/ed25519"
-	"crypto/rand"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/visiongaiatechnology/gedefense/windows/internal/pqc"
 )
 
 func TestPermitV1SigningNonSuppressibleAndBinaryInvalidation(t *testing.T) {
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	priv, _, err := pqc.GenerateKey()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestPermitV1SigningNonSuppressibleAndBinaryInvalidation(t *testing.T) {
 		t.Fatalf("Issue failed: %v", err)
 	}
 	if issued.Signature == "" || issued.Signature == "absent" {
-		t.Fatalf("expected Ed25519 signature, got %q", issued.Signature)
+		t.Fatalf("expected ML-DSA-87 signature, got %q", issued.Signature)
 	}
 	if !broker.Allows("CAPABILITY.CAMERA", "capability", `C:\Dev\tool.exe`, "aaaa1111") {
 		t.Fatal("expected signed permit to allow matching SHA256")

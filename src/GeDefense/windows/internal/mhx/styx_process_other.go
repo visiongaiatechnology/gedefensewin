@@ -14,3 +14,7 @@ func newStyxProcessResolver(_ func() time.Time) *styxProcessResolver {
 func (r *styxProcessResolver) Resolve(_ int) (string, string) {
 	return "", ""
 }
+
+func verifyStyxTrustedSystemBinary(_ string) bool {
+	return false
+}

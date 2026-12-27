@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	platformatomic "github.com/visiongaiatechnology/gedefense/windows/internal/platform/atomic"
 	"io"
 	"os"
 	"path/filepath"
@@ -223,6 +224,15 @@ func OpenSentinelStore(root string) (*SentinelStore, error) {
 		}
 		loaded.Reason = trimSentinelText(note)
 	}
+	// Forward-migrate newly introduced Killerdom signatures (e.g. KD-SIG-07) so
+	// existing persisted configs gain updated detections without overriding any
+	// signature an operator explicitly disabled.
+	for _, sig := range killerdomSignatures {
+		if _, exists := loaded.ActiveSignatures[sig.ID]; !exists {
+			loaded.ActiveSignatures[sig.ID] = true
+			modified = true
+		}
+	}
 	// Forward-migrate the curated system-app catalog: existing installations
 	// must not end up with an empty table merely because their persisted config
 	// predates the 5.3.0 catalog.
@@ -279,7 +289,7 @@ func (s *SentinelStore) saveLocked() error {
 	if len(payload) > maxSentinelConfigBytes {
 		return fmt.Errorf("sentinel config exceeds %d bytes; reduce whitelist entries or shorten patterns", maxSentinelConfigBytes)
 	}
-	return atomicWrite(s.path, payload)
+	return platformatomic.WriteFile(s.path, ".mhx-state-*.tmp", payload)
 }
 
 func (s *SentinelStore) Config() SentinelConfig {
@@ -823,7 +833,7 @@ func verifySystemAppEvent(event ProcessEvent) (bool, string) {
 	}
 	if event.OriginalImageName != "" {
 		base := filepath.Base(event.ImagePath)
-		if len(base) > 0 && len(event.OriginalImageName) <= 260 && !strings.EqualFold(base, event.OriginalImageName) {
+		if len(base) > 0 && len(event.OriginalImageName) <= 260 && !strings.EqualFold(base, normalizeOriginalFilename(event.OriginalImageName)) {
 			return false, "system app image was renamed (PE OriginalFilename=" + event.OriginalImageName + ")"
 		}
 	}

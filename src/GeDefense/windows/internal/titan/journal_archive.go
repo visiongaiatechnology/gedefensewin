@@ -4,7 +4,6 @@ package titan
 import (
 	"bufio"
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -16,6 +15,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/visiongaiatechnology/gedefense/windows/internal/pqc"
 )
 
 // journalArchive is one signed retention bundle: a rotated journal file together
@@ -187,7 +188,7 @@ func decodeJournalArchiveManifest(raw []byte) (journalArchiveManifest, error) {
 	if manifest.SchemaVersion != journalArchiveSchema || manifest.FirstSequence == 0 ||
 		manifest.LastSequence < manifest.FirstSequence || !validSHA256(manifest.LastHash) ||
 		len(manifest.SHA256) != 64 || len(manifest.PublicKeySHA256) != 64 ||
-		len(manifest.Signature) != ed25519.SignatureSize*2 || manifest.CreatedUTC.IsZero() {
+		len(manifest.Signature) != pqc.MLDSA87SignatureSize*2 || manifest.CreatedUTC.IsZero() {
 		return journalArchiveManifest{}, errors.New("titan archive manifest metadata rejected")
 	}
 	if manifest.FirstSequence > 1 && !validSHA256(manifest.FirstPreviousHash) {
@@ -201,10 +202,10 @@ func (j *Journal) authenticateArchiveManifest(manifest journalArchiveManifest) e
 		return errors.New("titan archive manifest public key rejected")
 	}
 	signature, err := hex.DecodeString(manifest.Signature)
-	if err != nil || len(signature) != ed25519.SignatureSize {
+	if err != nil || len(signature) != pqc.MLDSA87SignatureSize {
 		return errors.New("titan archive manifest signature encoding rejected")
 	}
-	if !ed25519.Verify(j.publicKey, journalArchiveManifestMessage(manifest), signature) {
+	if pqc.Verify(j.publicKey, "VGT-TITAN-ARCHIVE-V1\n", journalArchiveManifestMessage(manifest), signature) != nil {
 		return errors.New("titan archive manifest signature invalid")
 	}
 	return nil
@@ -414,7 +415,11 @@ func (j *Journal) rotateLocked(now time.Time) error {
 		LastHash: lastHash, SHA256: digest, CreatedUTC: now.UTC(),
 		PublicKeySHA256: j.publicSHA256,
 	}
-	manifest.Signature = hex.EncodeToString(ed25519.Sign(j.privateKey, journalArchiveManifestMessage(manifest)))
+	sig, err := pqc.Sign(j.privateKey, "VGT-TITAN-ARCHIVE-V1\n", journalArchiveManifestMessage(manifest))
+	if err != nil {
+		return err
+	}
+	manifest.Signature = hex.EncodeToString(sig)
 	manifestRaw, err := json.Marshal(manifest)
 	if err != nil {
 		return err

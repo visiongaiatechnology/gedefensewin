@@ -100,36 +100,10 @@ func runDefenderFileOracle(ctx context.Context, targetPath string) (DefenderScan
 	}
 	durationMS := time.Since(started).Milliseconds()
 	outputText := strings.TrimSpace(stdout.buffer.String() + "\n" + stderr.buffer.String())
-	threatName := parseMpCmdRunThreat(outputText)
 
-	result := DefenderScanResult{
-		TargetPath:   cleanTarget,
-		ScannerPath:  cliPath,
-		TimestampUTC: time.Now().UTC(),
-		DurationMS:   durationMS,
-		ExitCode:     exitCode,
-	}
-	switch {
-	case scanCtx.Err() != nil:
-		result.Status = "TIMEOUT"
-		result.Detail = "MpCmdRun scan timed out"
-		return result, errors.New(result.Detail)
-	case exitCode == 0:
-		result.Status = "CLEAN"
-		result.Detail = "Keine Bedrohung durch Microsoft Defender gemeldet"
-		return result, nil
-	case exitCode == 2:
-		result.Status = "THREAT_FOUND"
-		result.ThreatFound = true
-		if threatName == "" {
-			threatName = "Microsoft Defender Threat Match"
-		}
-		result.ThreatName = threatName
-		result.Detail = "Bedrohung erkannt: " + threatName
-		return result, nil
-	default:
-		result.Status = "ERROR"
-		result.Detail = "MpCmdRun exited with non-zero status"
+	result := classifyMpCmdRunOutcome(cleanTarget, cliPath, time.Now().UTC(), durationMS, exitCode, outputText, scanCtx.Err() != nil)
+	if result.Status == "TIMEOUT" || result.Status == "INCONCLUSIVE" || result.Status == "ERROR" {
 		return result, errors.New(result.Detail)
 	}
+	return result, nil
 }

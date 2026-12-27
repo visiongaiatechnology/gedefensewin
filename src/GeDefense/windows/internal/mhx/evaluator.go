@@ -24,6 +24,10 @@ const (
 	// names a tracked living-off-the-land binary while the running image
 	// basename differs: a renamed or masqueraded system binary.
 	renamedLolbinSignal = "provenance.renamed-lolbin"
+	// credentialACLTamperSignal marks audit-only detection of icacls removing
+	// inheritance and restricting/altering DACLs on credential-named artifacts
+	// (MITRE T1222.001 / T1003).
+	credentialACLTamperSignal = "credential.acl-tamper"
 )
 
 type Evaluator struct{}
@@ -151,7 +155,9 @@ func rawBehaviorSignals(event ProcessEvent) []string {
 		{"wmic process call create", "lolbin.wmi-process-create"}, {" /create", "persistence.scheduled-task-create"}, {" -windowstyle hidden", "evasion.hidden-window"}, {" -w hidden", "evasion.hidden-window"},
 		{" -executionpolicy bypass", "evasion.execution-policy-bypass"}, {" -ep bypass", "evasion.execution-policy-bypass"},
 		{"comsvcs.dll", "credential.minidump-comsvcs"}, {"lsass", "credential.lsass-access"},
-		{"reg add", "persistence.registry-write"}, {" currentversion\\run", "persistence.registry-run-key"},
+		{"reg add", "persistence.registry-write"},
+		{`\currentversion\run`, "persistence.registry-run-key"},
+		{`\currentversion\runonce`, "persistence.registry-run-key"},
 		{"sc create", "persistence.service-create"}, {"msiexec /i http", "lolbin.msiexec-remote"},
 		{"installutil", "lolbin.installutil"}, {"msbuild", "lolbin.msbuild"},
 	}
@@ -160,11 +166,50 @@ func rawBehaviorSignals(event ProcessEvent) []string {
 			signals = appendUnique(signals, pattern.signal)
 		}
 	}
-	riskyAncestors := map[string]struct{}{"winword.exe": {}, "excel.exe": {}, "powerpnt.exe": {}, "outlook.exe": {}, "acrord32.exe": {}, "msedge.exe": {}, "chrome.exe": {}, "firefox.exe": {}}
-	for _, ancestor := range event.Ancestry {
-		if _, risky := riskyAncestors[strings.ToLower(filepath.Base(ancestor.Image))]; risky {
-			signals = appendUnique(signals, "lineage.user-content-to-lolbin")
-			break
+	// Image-scoped LOLBAS decode/encode checks: avoid matching unrelated tools
+	// that happen to accept a generic -decode flag.
+	if image == "certutil.exe" || image == "certutil" || strings.Contains(command, "certutil.exe") || strings.Contains(command, "certutil ") {
+		if strings.Contains(command, " -decode") || strings.Contains(command, " /decode") ||
+			strings.Contains(command, " -decodehex") || strings.Contains(command, " /decodehex") ||
+			strings.Contains(command, " -urlcache") || strings.Contains(command, " /urlcache") {
+			signals = appendUnique(signals, "lolbin.certutil-decode")
+		}
+	}
+	// COM CLSID hijack indicators (T1546.015).
+	if strings.Contains(command, `\clsid\`) && (strings.Contains(command, `\inprocserver32`) || strings.Contains(command, `\localserver32`) || strings.Contains(command, `\treatas`)) {
+		signals = appendUnique(signals, "persistence.com-hijack")
+	}
+	// AMSI tamper / reflection bypass indicators (T1562.001).
+	if strings.Contains(command, "amsiinitfailed") ||
+		(strings.Contains(command, "amsiutils") && (strings.Contains(command, "assembly") || strings.Contains(command, "gettype") || strings.Contains(command, "setvalue") || strings.Contains(command, "getfield"))) {
+		signals = appendUnique(signals, "evasion.amsi-tamper")
+	}
+	// Local account discovery (T1087.001): review-only telemetry so legitimate
+	// admins are never blocked.
+	if (image == "net.exe" || image == "net1.exe" || image == "net" || image == "net1") &&
+		(strings.Contains(command, " user") || strings.Contains(command, " localgroup")) {
+		signals = appendUnique(signals, "discovery.account-enum")
+	}
+	// Credential-file DACL manipulation (T1222.001 / T1003): review-only audit
+	// detection when icacls strips inheritance and modifies ACLs on a file
+	// carrying credential/secret indicators. Never blocks legitimate admin tools.
+	if (image == "icacls.exe" || image == "icacls") &&
+		strings.Contains(command, "/inheritance:r") &&
+		(strings.Contains(command, "/deny") || strings.Contains(command, "/grant")) &&
+		hasCredentialFileIndicator(command) {
+		signals = appendUnique(signals, credentialACLTamperSignal)
+	}
+	// Only fire user-content-to-lolbin when the spawned process is actually a
+	// tracked LOLBin. Previously, any browser spawning a child renderer
+	// (chrome.exe -> chrome.exe) or launching an IDE (VSCodium.exe,
+	// Antigravity.exe) triggered a strong lineage block and killed the app.
+	if isKnownLolbinImage(image) {
+		riskyAncestors := map[string]struct{}{"winword.exe": {}, "excel.exe": {}, "powerpnt.exe": {}, "outlook.exe": {}, "acrord32.exe": {}, "msedge.exe": {}, "chrome.exe": {}, "firefox.exe": {}}
+		for _, ancestor := range event.Ancestry {
+			if _, risky := riskyAncestors[strings.ToLower(filepath.Base(ancestor.Image))]; risky {
+				signals = appendUnique(signals, "lineage.user-content-to-lolbin")
+				break
+			}
 		}
 	}
 	return signals
@@ -189,9 +234,18 @@ func isSystemLolbinPath(value string) bool {
 func hasStrongBehaviorSignal(signals []string) bool {
 	for _, signal := range signals {
 		switch signal {
-		case "provenance.invalid-lolbin-signature", "evasion.execution-policy-bypass", "evasion.hidden-window":
+		case "provenance.invalid-lolbin-signature", "evasion.execution-policy-bypass", "evasion.hidden-window", "discovery.account-enum", credentialACLTamperSignal:
 			continue
 		default:
+			return true
+		}
+	}
+	return false
+}
+
+func hasCredentialFileIndicator(normalizedCommand string) bool {
+	for _, token := range []string{"cred", "secret", "token", "vault", "password", "passwd", ".kdbx", ".pfx", ".pem", ".key"} {
+		if strings.Contains(normalizedCommand, token) {
 			return true
 		}
 	}

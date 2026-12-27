@@ -6,6 +6,7 @@ package winapi
 import (
 	"errors"
 	"fmt"
+	"github.com/visiongaiatechnology/gedefense/windows/internal/platform/winprim"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -14,7 +15,7 @@ import (
 	"unsafe"
 )
 
-type Handle uintptr
+type Handle = winprim.Handle
 
 const (
 	ErrorAlreadyExists syscall.Errno = 183

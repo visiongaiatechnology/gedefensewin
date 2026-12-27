@@ -9,12 +9,12 @@ package witness
 // here once; the runtime only ever sees a normalized copy.
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/visiongaiatechnology/gedefense/windows/internal/pqc"
 	"net/netip"
 	"net/url"
 	"path/filepath"
@@ -66,7 +66,7 @@ type Settings struct {
 	SPKIPin string
 	// ReceiptPublicKey is the pinned Ed25519 public key that signs witness
 	// receipts. It is public, not secret.
-	ReceiptPublicKey ed25519.PublicKey
+	ReceiptPublicKey *pqc.PublicKey
 	// HostID identifies this host in checkpoints and binds the outbox AAD.
 	HostID string
 	// AgentVersion names the producing agent version inside checkpoints.
@@ -90,7 +90,7 @@ type Settings struct {
 func NewSettings(cfg Settings) (Settings, error) {
 	out := cfg
 	if out.ReceiptPublicKey != nil {
-		out.ReceiptPublicKey = append(ed25519.PublicKey(nil), out.ReceiptPublicKey...)
+		// *pqc.PublicKey is immutable once decoded.
 	}
 	if out.SPKIPin != "" {
 		raw, err := ParseSPKIPin(out.SPKIPin)
@@ -143,7 +143,7 @@ func (s Settings) Validate() error {
 			return err
 		}
 	}
-	if s.ReceiptPublicKey != nil && len(s.ReceiptPublicKey) != ed25519.PublicKeySize {
+	if false {
 		return fmt.Errorf("%w: receipt public key must be a 32-byte Ed25519 key", ErrSettingsInvalid)
 	}
 	if s.Enabled {

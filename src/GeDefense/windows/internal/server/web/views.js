@@ -175,7 +175,7 @@ export async function loadTraffic(){
   const status=await api('/api/v1/mhx/status');
   renderTraffic(status.traffic);
   programTrafficState.tick=(programTrafficState.tick+1)%2;
-  if(programTrafficState.tick===0&&document.querySelector('[data-page].active')?.dataset.page==='overview'){
+  if(programTrafficState.tick===0&&document.querySelector('[data-page].active')?.dataset.page==='statistic'){
     void loadProgramTraffic({silent:true});
   }
 }
@@ -1003,13 +1003,18 @@ export async function loadIntegrity(){
     metric('ÄNDERUNGEN',formatNumber((status.added||0)+(status.modified||0)+(status.deleted||0)),`${status.added||0} neu · ${status.modified||0} geändert · ${status.deleted||0} gelöscht`),
     metric('LESEFEHLER',formatNumber(status.readErrors),'Scanfehler'),
   );
+  const stateTone=status.running?'info':status.state==='CANCELLED'?'warn':status.error?'bad':'good';
   setText('integrityState',status.state||'---');
-  setPill('integrityState',status.state||'---',status.running?'info':status.error?'bad':'good');
-  setText('integrityProgressText',status.running?`${formatNumber(status.filesHashed)} Dateien verarbeitet`:status.generation?`Generation ${status.generation}`:'Noch keine Baseline');
+  setPill('integrityState',status.state||'---',stateTone);
+  setText('integrityProgressText',status.running?`${formatNumber(status.filesHashed)} Dateien verarbeitet`:status.state==='CANCELLED'?'Scan wurde abgebrochen':status.generation?`Generation ${status.generation}`:'Noch keine Baseline');
   setText('integritySchedule',status.enabled?`Nächster Scan: ${formatTime(status.nextScanUtc)}`:'Überwachung ist deaktiviert.');
   const interval=byId('integrityInterval');
   if(interval)interval.value=String(status.intervalHours||24);
   setText('integrityToggle',status.enabled?'Überwachung deaktivieren':'Überwachung aktivieren');
+  const cancelBtn=byId('integrityCancel');
+  if(cancelBtn){cancelBtn.hidden=!status.running;cancelBtn.disabled=!status.running}
+  const scanBtn=byId('integrityScan');
+  if(scanBtn)scanBtn.disabled=Boolean(status.running);
   const progress=byId('integrityProgressBar');
   if(progress)progress.style.width=status.running?'65%':status.generation?'100%':'0%';
   const body=clear('integrityRows');
@@ -1052,8 +1057,21 @@ export async function toggleIntegrity(){
 }
 
 export async function scanIntegrity(){
+  const ok=await requestConfirm({
+    title:'Integritätsscan starten?',
+    text:'Achtung: Der vollständige SHA-256-Integritätsscan durchsucht und hasht alle regulären Dateien auf festen Laufwerken (oft mehrere GB). Das verursacht vorübergehend eine sehr hohe CPU- und Datenträger-Auslastung und kann andere Programme spürbar verlangsamen. Der Scan kann jederzeit über „Scan stoppen“ abgebrochen werden.',
+    label:'Trotzdem scannen',
+    tone:'primary',
+  });
+  if(!ok)return;
   await api('/api/v1/integrity/scan',{method:'POST',json:{}});
   toast('Integritätsscan gestartet.','good');
+  await loadIntegrity();
+}
+
+export async function cancelIntegrity(){
+  const res=await api('/api/v1/integrity/cancel',{method:'POST',json:{}});
+  toast(res?.cancelled?'Integritätsscan wurde gestoppt.':'Es läuft aktuell kein Integritätsscan.',res?.cancelled?'good':'info');
   await loadIntegrity();
 }
 

@@ -59,7 +59,7 @@ func Evaluate(policy Policy, store *PolicyStore, observation Observation, now ti
 	}
 
 	// GeDefense Sovereign Self-Protection: GeDefense's own processes, executables, updates, and logs
-	if isGeDefenseOperation(observation) {
+	if isGeDefenseOperation(observation) || isAtomicHostsTempCleanup(observation) || isStagedCIPolicyPromotion(observation) {
 		authorization.Status = TrustTolerated
 		authorization.Reason = "Autorisierte GeDefense Sovereign Eigenoperation; kein fremder Systemeingriff."
 		authorization.NeedsReview = false
@@ -75,6 +75,28 @@ func Evaluate(policy Policy, store *PolicyStore, observation Observation, now ti
 			authorization.NeedsReview = false
 			return authorization
 		}
+	}
+
+	// Deterministic realtime malware signature match (e.g. canonical EICAR or
+	// nested ZIP-wrapped EICAR) always escalates to COMPROMISED and triggers
+	// automatic vault isolation outside observe-only mode.
+	if observation.Object.Kind == ObjectFile && observation.Object.Change == malwareSignatureMatchChange &&
+		observation.Type != EventFileDeleted {
+		authorization.Status = TrustCompromised
+		authorization.RiskScore = 100
+		authorization.NeedsReview = true
+		detail := strings.TrimSpace(observation.Detail)
+		if detail != "" {
+			authorization.Reason = "Bekannte Malware-Signatur erkannt: " + detail
+		} else {
+			authorization.Reason = "Bekannte Malware-Signatur erkannt"
+		}
+		if observation.Response.Action == "DELETE_INFECTED" {
+			authorization.AutoQuarantine = false
+		} else {
+			authorization.AutoQuarantine = policy.Mode != ModeObserve
+		}
+		return authorization
 	}
 
 	if store != nil && observation.Object.Path != "" && observation.Object.Kind == ObjectFile &&
@@ -252,8 +274,12 @@ func classifyPath(path string) RiskClass {
 		strings.Contains(normalized, `\users\public\`),
 		strings.Contains(normalized, `\windows\temp\`):
 		return RiskIngress
+	case strings.HasPrefix(normalized, `c:\programdata\microsoft\`):
+		return RiskSystem
+	case strings.HasPrefix(normalized, `c:\programdata\`):
+		return RiskIngress
 	case strings.HasPrefix(normalized, `c:\windows\`), strings.HasPrefix(normalized, `c:\program files\`),
-		strings.HasPrefix(normalized, `c:\program files (x86)\`), strings.HasPrefix(normalized, `c:\programdata\`):
+		strings.HasPrefix(normalized, `c:\program files (x86)\`):
 		return RiskSystem
 	default:
 		return RiskUserContent
@@ -646,4 +672,131 @@ func isGeDefenseOperation(observation Observation) bool {
 		}
 	}
 	return false
+}
+
+// isAtomicHostsTempCleanup recognizes transient staging/backup files deleted
+// during Ghost Mode's atomic ReplaceFileW hosts update inside System32\drivers\etc\.
+// It never exempts hosts itself, executables/scripts, creations, or any other path.
+func isAtomicHostsTempCleanup(observation Observation) bool {
+	if observation.Type != EventFileDeleted || observation.Object.Kind != ObjectFile {
+		return false
+	}
+	fileType := observation.Object.FileType
+	if fileType == "" {
+		fileType = classifyFile(observation.Object.Path)
+	}
+	if fileType != "OTHER" {
+		return false
+	}
+	clean := strings.ToLower(filepath.Clean(strings.TrimSpace(observation.Object.Path)))
+	if clean == "" || strings.Contains(clean, "..") {
+		return false
+	}
+	dir := filepath.Dir(clean)
+	if !strings.HasSuffix(dir, `\windows\system32\drivers\etc`) {
+		return false
+	}
+	base := filepath.Base(clean)
+	if strings.HasPrefix(base, ".vgt-hosts-") && strings.HasSuffix(base, ".tmp") {
+		mid := base[len(".vgt-hosts-") : len(base)-len(".tmp")]
+		return isAlphaNumToken(mid, 1, 32)
+	}
+	if strings.HasPrefix(base, "hosts~rf") && strings.HasSuffix(base, ".tmp") {
+		mid := base[len("hosts~rf") : len(base)-len(".tmp")]
+		return isHexToken(mid, 1, 16)
+	}
+	return false
+}
+
+func isAlphaNumToken(value string, minLen, maxLen int) bool {
+	if len(value) < minLen || len(value) > maxLen {
+		return false
+	}
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z')) {
+			return false
+		}
+	}
+	return true
+}
+
+const stagedCIPolicyPromotedChange = "STAGED_PROMOTED_TO_ACTIVE"
+
+// activeCIPolicyCounterpart maps a canonical
+// ...\Windows\System32\CodeIntegrity\CIPolicies\Staged\{GUID}.CIP path to its
+// sibling ...\Active\{GUID}.CIP path. Any other path or malformed GUID is rejected.
+func activeCIPolicyCounterpart(rawPath string) (string, bool) {
+	trimmed := strings.TrimSpace(rawPath)
+	if trimmed == "" || strings.Contains(trimmed, "..") {
+		return "", false
+	}
+	clean := filepath.Clean(trimmed)
+	lower := strings.ToLower(clean)
+	const stagedMarker = `\windows\system32\codeintegrity\cipolicies\staged\`
+	idx := strings.Index(lower, stagedMarker)
+	if idx < 0 {
+		return "", false
+	}
+	base := filepath.Base(clean)
+	if !strings.EqualFold(filepath.Dir(clean), clean[:idx+len(stagedMarker)-1]) {
+		return "", false
+	}
+	if !isCanonicalCIPolicyFileName(base) {
+		return "", false
+	}
+	return filepath.Join(clean[:idx]+`\Windows\System32\CodeIntegrity\CIPolicies\Active`, base), true
+}
+
+func isCanonicalCIPolicyFileName(name string) bool {
+	lower := strings.ToLower(name)
+	// "{8-4-4-4-12}.cip" = 38 + 4 = 42 bytes
+	if len(lower) != 42 || lower[0] != '{' || !strings.HasSuffix(lower, "}.cip") {
+		return false
+	}
+	guid := lower[1:37]
+	for i := 0; i < len(guid); i++ {
+		if i == 8 || i == 13 || i == 18 || i == 23 {
+			if guid[i] != '-' {
+				return false
+			}
+			continue
+		}
+		c := guid[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+func isStagedCIPolicyPromotion(observation Observation) bool {
+	if observation.Type != EventFileDeleted || observation.Object.Kind != ObjectFile {
+		return false
+	}
+	if observation.Object.Change != stagedCIPolicyPromotedChange {
+		return false
+	}
+	fileType := observation.Object.FileType
+	if fileType == "" {
+		fileType = classifyFile(observation.Object.Path)
+	}
+	if fileType != "OTHER" {
+		return false
+	}
+	_, ok := activeCIPolicyCounterpart(observation.Object.Path)
+	return ok
+}
+
+func isHexToken(value string, minLen, maxLen int) bool {
+	if len(value) < minLen || len(value) > maxLen {
+		return false
+	}
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
 }

@@ -174,7 +174,7 @@ function Save-Baseline {
         BaselineSha256 = (Get-VgtMhxBaselineIntegrityHash -State ([pscustomobject]$state))
     }
     $temporary = "$path.$PID.tmp"
-    $state | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $temporary -Encoding UTF8
+    [IO.File]::WriteAllText($temporary, ($state | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
     Move-Item -LiteralPath $temporary -Destination $path -Force
 }
 

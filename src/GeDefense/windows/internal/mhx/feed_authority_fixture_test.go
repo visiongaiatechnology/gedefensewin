@@ -9,8 +9,6 @@ package mhx
 // pipeline does.
 
 import (
-	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -22,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/visiongaiatechnology/gedefense/windows/internal/pqc"
 	"github.com/visiongaiatechnology/gedefense/windows/internal/threatintel"
 )
 
@@ -32,7 +31,7 @@ const mhxTestFeedAuthorityKeyID = "mhx-test-feed-authority"
 // ready to be embedded into a cached source snapshot ("authority" field).
 func provisionSignedFeedAuthority(t *testing.T, intelRoot string, generated time.Time, indicatorsByFeed map[string][]string) any {
 	t.Helper()
-	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	privateKey, publicKey, err := pqc.GenerateKey()
 	if err != nil {
 		t.Fatalf("generate feed authority key: %v", err)
 	}
@@ -44,7 +43,7 @@ func provisionSignedFeedAuthority(t *testing.T, intelRoot string, generated time
 		"schemaVersion": 1,
 		"keys": []map[string]any{{
 			"keyId":           mhxTestFeedAuthorityKeyID,
-			"publicKeyBase64": base64.RawStdEncoding.EncodeToString(publicKey),
+			"publicKeyBase64": base64.RawStdEncoding.EncodeToString(publicKey.Encode()),
 		}},
 	}
 	keyringRaw, err := json.Marshal(keyring)
@@ -96,14 +95,17 @@ func provisionSignedFeedAuthority(t *testing.T, intelRoot string, generated time
 	if err != nil {
 		t.Fatal(err)
 	}
-	signature := ed25519.Sign(privateKey, messageRaw)
+	signature, err := pqc.Sign(privateKey, "VGT-FEED-AUTHORITY-V1\n", messageRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
 	document := map[string]any{
 		"schemaVersion":    1,
 		"sequence":         5,
 		"keyId":            mhxTestFeedAuthorityKeyID,
 		"generatedUtc":     generated.UTC().Format(time.RFC3339Nano),
 		"feeds":            attestations,
-		"signatureEd25519": hex.EncodeToString(signature),
+		"signatureMLDSA87": hex.EncodeToString(signature),
 	}
 	documentRaw, err := json.Marshal(document)
 	if err != nil {

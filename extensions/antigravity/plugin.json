@@ -1,0 +1,15 @@
+{
+  "name": "gedefense-windows-v7",
+  "displayName": "GeDefense Windows V7 (12h Lease)",
+  "version": "7.0.0",
+  "description": "Zero-MCP, operator-approved loopback extension for GeDefense Windows V7. Requires an explicit, ML-DSA-87-signed 12-hour Agent Lease exported from the GeDefense Setup Wizard; without an active lease, access is completely denied.",
+  "author": {
+    "name": "VisionGaiaTechnology"
+  },
+  "repository": "https://github.com/visiongaiatechnology/gedefensewin",
+  "suggestedPrompts": [
+    "Check GeDefense Windows V7 protection posture and active blockers (read-only)",
+    "Analyze my installed toolchains and propose Titan development roots for confirmation",
+    "Verify Defender Symbiosis, active containments, and hardening readiness"
+  ]
+}

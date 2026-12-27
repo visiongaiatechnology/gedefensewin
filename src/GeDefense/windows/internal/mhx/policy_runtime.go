@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	platformatomic "github.com/visiongaiatechnology/gedefense/windows/internal/platform/atomic"
 	"os"
 	"path/filepath"
 	"strings"
@@ -87,7 +88,7 @@ func (e *Engine) persistMode(mode string) error {
 	if err != nil {
 		return err
 	}
-	return atomicWrite(filepath.Join(e.root, "mode.json"), append(payload, '\n'))
+	return platformatomic.WriteFile(filepath.Join(e.root, "mode.json"), ".mhx-state-*.tmp", append(payload, '\n'))
 }
 
 func (e *Engine) rollbackMode(previous string) error {
@@ -291,6 +292,9 @@ func (e *Engine) ReconcilePolicy(parent context.Context) error {
 	// correction transaction below.
 	if nativeErr := e.verifyNativeStateForReconcile(ctx, e.Mode()); nativeErr == nil {
 		e.setProtectionHealth("VERIFIED")
+		if e.feeds != nil && e.threatEnforcementNeedsReconcile(e.feeds.Status()) {
+			e.wakeIntelligence()
+		}
 		if err := e.ledger.Append("mhx.enforcement", "policy-reconciliation", "native-verified"); err != nil {
 			e.setProtectionHealth("DEGRADED")
 			return fmt.Errorf("native policy reconciliation evidence commit: %w", err)
@@ -301,7 +305,16 @@ func (e *Engine) ReconcilePolicy(parent context.Context) error {
 	err := e.applyVerifiedMode(ctx, e.Mode())
 	if err != nil {
 		e.setProtectionHealth("DEGRADED")
-		_ = e.ledger.Append("mhx.enforcement", "policy-reconciliation", "degraded")
+		reason := strings.Map(func(r rune) rune {
+			if r < 0x20 || r == 0x7f {
+				return ' '
+			}
+			return r
+		}, strings.TrimSpace(err.Error()))
+		if len(reason) > 180 {
+			reason = reason[:180]
+		}
+		_ = e.ledger.Append("mhx.enforcement", "policy-reconciliation", "degraded: "+reason)
 		return fmt.Errorf("MHX policy reconciliation failed: %w", err)
 	}
 	if err := e.ledger.Append("mhx.enforcement", "policy-reconciliation", "verified"); err != nil {
@@ -309,21 +322,80 @@ func (e *Engine) ReconcilePolicy(parent context.Context) error {
 		return fmt.Errorf("policy reconciliation evidence commit: %w", err)
 	}
 	e.setProtectionHealth("VERIFIED")
+	if e.feeds != nil && e.threatEnforcementNeedsReconcile(e.feeds.Status()) {
+		e.wakeIntelligence()
+	}
 	return nil
+}
+
+var policyRetrySteps = []time.Duration{
+	10 * time.Second,
+	25 * time.Second,
+	time.Minute,
+	2 * time.Minute,
+	5 * time.Minute,
+	10 * time.Minute,
+}
+
+func policyRetryBackoff(attempt int) time.Duration {
+	if attempt <= 1 {
+		return policyRetrySteps[0]
+	}
+	idx := attempt - 1
+	if idx >= len(policyRetrySteps) {
+		return policyRetrySteps[len(policyRetrySteps)-1]
+	}
+	return policyRetrySteps[idx]
+}
+
+// wakePolicy requests an immediate protection-policy reconciliation pass.
+func (e *Engine) wakePolicy() {
+	if e == nil || e.policyWake == nil {
+		return
+	}
+	select {
+	case e.policyWake <- struct{}{}:
+	default:
+	}
 }
 
 func (e *Engine) policyReconciliationLoop(stop <-chan struct{}) {
 	timer := time.NewTimer(0)
 	defer timer.Stop()
+	failAttempts := 0
 	for {
 		select {
 		case <-stop:
 			return
+		case <-e.policyWake:
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			failAttempts = 0
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+			err := e.ReconcilePolicy(ctx)
+			cancel()
+			if err != nil {
+				failAttempts++
+				timer.Reset(policyRetryBackoff(failAttempts))
+			} else {
+				failAttempts = 0
+				timer.Reset(10 * time.Minute)
+			}
 		case <-timer.C:
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-			_ = e.ReconcilePolicy(ctx)
+			err := e.ReconcilePolicy(ctx)
 			cancel()
-			timer.Reset(10 * time.Minute)
+			if err != nil {
+				failAttempts++
+				timer.Reset(policyRetryBackoff(failAttempts))
+			} else {
+				failAttempts = 0
+				timer.Reset(10 * time.Minute)
+			}
 		}
 	}
 }

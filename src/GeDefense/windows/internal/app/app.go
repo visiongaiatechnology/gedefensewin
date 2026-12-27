@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf16"
 
 	"github.com/visiongaiatechnology/gedefense/windows/internal/amsi"
 	"github.com/visiongaiatechnology/gedefense/windows/internal/amsi/evaluator"
@@ -28,6 +29,7 @@ import (
 	"github.com/visiongaiatechnology/gedefense/windows/internal/spyware"
 	"github.com/visiongaiatechnology/gedefense/windows/internal/startup"
 	"github.com/visiongaiatechnology/gedefense/windows/internal/titan"
+	"github.com/visiongaiatechnology/gedefense/windows/internal/winexec"
 	"github.com/visiongaiatechnology/gedefense/windows/internal/xdr"
 )
 
@@ -115,9 +117,10 @@ func New(root, version string) (*App, error) {
 	// leak its pipe resources. Construction performs no I/O; a configuration
 	// problem is visible in AMSIStatus while provider hosts stay fail-open.
 	// mhx does not import amsi; this adapter is the only coupling direction.
+	trustedScripts := loadTrustedAMSIScripts(root)
 	amsiBroker, amsiErr := amsi.New(amsi.Config{
-		Evaluator: evaluator.Chain(evaluator.NewContentEvaluator(), mhxAMSIAdapter{}),
-		Observer:  amsiObserver{ledger: ledger},
+		Evaluator: selfProtectedAMSIEvaluator{scripts: trustedScripts, mhx: mhxEngine, next: evaluator.Chain(evaluator.NewContentEvaluator(), mhxAMSIAdapter{engine: mhxEngine})},
+		Observer:  amsiObserver{ledger: ledger, mhx: mhxEngine, countersRecordedSync: mhxEngine != nil},
 	})
 	if amsiErr != nil {
 		log.Printf("AMSI provider broker unavailable (hosts fail open): %v", amsiErr)
@@ -211,6 +214,19 @@ func (a *App) RunWithReady(stop <-chan struct{}, ready func()) error {
 			log.Printf("AMSI provider broker failed to start (hosts fail open): %v", err)
 		}
 	}
+	go func() {
+		if programData := os.Getenv("ProgramData"); programData != "" && filepath.IsAbs(programData) {
+			verifyAMSIProviderIntegrity(filepath.Join(programData, "VGT", "GeDefense"), a.ledger)
+		}
+	}()
+	// Restore persisted Windows L7 WAF reverse proxy if enabled before restart.
+	if starter, ok := a.server.Handler.(interface{ StartWAF() error }); ok {
+		go func() {
+			if err := starter.StartWAF(); err != nil {
+				log.Printf("L7 WAF restore failed: %v", err)
+			}
+		}()
+	}
 
 	serverErr := make(chan error, 1)
 	go func() { serverErr <- a.server.Serve(listener) }()
@@ -247,6 +263,13 @@ func (a *App) RunWithReady(stop <-chan struct{}, ready func()) error {
 	if closeErr := a.v6.Close(); closeErr != nil && result == nil {
 		result = closeErr
 	}
+	if a.server != nil {
+		if stopper, ok := a.server.Handler.(interface{ StopWAF() error }); ok {
+			if closeErr := stopper.StopWAF(); closeErr != nil && result == nil {
+				result = closeErr
+			}
+		}
+	}
 	if a.amsi != nil {
 		if closeErr := a.amsi.Close(); closeErr != nil && result == nil {
 			result = closeErr
@@ -281,18 +304,95 @@ func (a *App) AMSIStatus() amsi.Snapshot {
 // the mhx normaliser is content-shaped. Only blocks with mhx.ResponseAuthority
 // are propagated: a lone command-line-style token inside script text is not
 // enough evidence to abort a host script.
-type mhxAMSIAdapter struct{}
+// selfProtectedAMSIEvaluator exempts GeDefense's own process and pinned child
+// processes before any AMSI evaluator layer (including ContentEvaluator) runs,
+// preventing self-blocks on hardening/audit/firewall transactions.
+type selfProtectedAMSIEvaluator struct {
+	scripts *trustedAMSIScripts
+	mhx     *mhx.Engine
+	next    amsi.Evaluator
+}
 
-func (mhxAMSIAdapter) Evaluate(ctx context.Context, request amsi.Request) (amsi.Decision, error) {
+func (g selfProtectedAMSIEvaluator) Evaluate(ctx context.Context, request amsi.Request) (amsi.Decision, error) {
+	if g.next == nil {
+		return amsi.Decision{}, nil
+	}
+	if request.ClientPID > 4 {
+		if int(request.ClientPID) == os.Getpid() || winexec.IsTrackedProcess(int(request.ClientPID)) {
+			return amsi.Decision{Reason: "self-protection: tracked gedefense process"}, nil
+		}
+	}
+	if g.scripts != nil && g.scripts.Matches(request) {
+		return amsi.Decision{Reason: "self-protection: verified installed gedefense script"}, nil
+	}
+	decision, err := g.next.Evaluate(ctx, request)
+	if decision.Block && g.mhx != nil {
+		// Increment atomic counters synchronously before the pipe verdict returns
+		// so fast process exits never outrun the async observer goroutine.
+		g.mhx.RecordAMSIBlockCounter()
+	}
+	return decision, err
+}
+
+type mhxAMSIAdapter struct {
+	engine *mhx.Engine
+}
+
+// decodeAMSIUTF16LE decodes amsi.dll UTF-16LE PowerShell payloads matching the
+// same heuristic and bounds used by internal/amsi/evaluator.
+func decodeAMSIUTF16LE(content []byte) (string, bool) {
+	if len(content) < 8 || len(content)%2 != 0 {
+		return "", false
+	}
+	nulls := 0
+	for i := 1; i < len(content); i += 2 {
+		if content[i] == 0 {
+			nulls++
+		}
+	}
+	if nulls*100/(len(content)/2) < 60 {
+		return "", false
+	}
+	units := make([]uint16, len(content)/2)
+	for i := range units {
+		units[i] = uint16(content[i*2]) | uint16(content[i*2+1])<<8
+	}
+	return string(utf16.Decode(units)), true
+}
+
+func (a mhxAMSIAdapter) Evaluate(ctx context.Context, request amsi.Request) (amsi.Decision, error) {
 	if err := ctx.Err(); err != nil {
 		return amsi.Decision{}, err
 	}
-	analysis := (mhx.Evaluator{}).Analyze(mhx.ProcessEvent{
+	if request.ClientPID > 4 {
+		if int(request.ClientPID) == os.Getpid() || winexec.IsTrackedProcess(int(request.ClientPID)) {
+			return amsi.Decision{}, nil
+		}
+	}
+	text := string(request.Content)
+	if decoded, ok := decodeAMSIUTF16LE(request.Content); ok {
+		text = decoded
+	}
+	event := mhx.ProcessEvent{
 		TimestampUTC: request.ReceivedUTC,
 		PID:          request.ClientPID,
 		Image:        "powershell.exe",
-		CommandLine:  string(request.Content),
-	})
+		CommandLine:  text,
+	}
+	if a.engine != nil {
+		analysis, blocked := a.engine.EvaluateAMSIContent(event)
+		if !blocked {
+			return amsi.Decision{}, nil
+		}
+		return amsi.Decision{
+			Block:           true,
+			Reason:          "mhx:" + analysis.Classification,
+			Signals:         analysis.Signals,
+			Categories:      analysis.SignalCategories,
+			ConfidenceBasis: analysis.ConfidenceBasis,
+		}, nil
+	}
+	analysis := (mhx.Evaluator{}).Analyze(event)
 	if analysis.Disposition != mhx.DispositionBlock || !analysis.ResponseAuthority {
 		return amsi.Decision{}, nil
 	}
@@ -305,18 +405,36 @@ func (mhxAMSIAdapter) Evaluate(ctx context.Context, request amsi.Request) (amsi.
 	}, nil
 }
 
-// amsiObserver appends blocked-scan evidence to the authenticated ledger. It is
-// called from the broker's bounded observer goroutine, never in the scan path.
+// amsiObserver appends blocked-scan evidence to the authenticated ledger and
+// updates MHX status counters/analyses. Called from the bounded observer
+// goroutine, never in the scan path.
 type amsiObserver struct {
-	ledger *evidence.Ledger
+	ledger               *evidence.Ledger
+	mhx                  *mhx.Engine
+	countersRecordedSync bool
 }
 
 func (observer amsiObserver) Observe(result amsi.Result) {
+	if observer.mhx != nil {
+		if observer.countersRecordedSync {
+			observer.mhx.RecordAMSIBlockDetails(result.ClientPID, result.DecisionReason, result.ContentSHA256, result.Signals, result.Categories, result.ConfidenceBasis)
+		} else {
+			observer.mhx.RecordAMSIBlock(result.ClientPID, result.DecisionReason, result.ContentSHA256, result.Signals, result.Categories, result.ConfidenceBasis)
+		}
+	}
 	if observer.ledger == nil {
 		return
 	}
-	detail := fmt.Sprintf("pid=%d session=%d snippet=%d truncated=%t sha256=%s reason=%s signals=%s",
-		result.ClientPID, result.SessionID, result.SnippetBytes, result.Truncated,
+	appName := filepath.Base(strings.TrimSpace(result.AppName))
+	contentName := filepath.Base(strings.TrimSpace(result.ContentName))
+	if appName == "." {
+		appName = ""
+	}
+	if contentName == "." {
+		contentName = ""
+	}
+	detail := fmt.Sprintf("pid=%d session=%d app=%s content=%s snippet=%d truncated=%t sha256=%s reason=%s signals=%s",
+		result.ClientPID, result.SessionID, appName, contentName, result.SnippetBytes, result.Truncated,
 		result.ContentSHA256, result.DecisionReason, strings.Join(result.Signals, ","))
 	if err := observer.ledger.Append("amsi.provider", "scan.blocked", detail); err != nil {
 		log.Printf("AMSI evidence append failed: %v", err)
@@ -332,6 +450,13 @@ func (a *App) Close() error {
 	if a.v6 != nil {
 		if err := a.v6.Close(); err != nil && firstErr == nil {
 			firstErr = err
+		}
+	}
+	if a.server != nil {
+		if stopper, ok := a.server.Handler.(interface{ StopWAF() error }); ok {
+			if closeErr := stopper.StopWAF(); closeErr != nil && firstErr == nil {
+				firstErr = closeErr
+			}
 		}
 	}
 	if a.amsi != nil {

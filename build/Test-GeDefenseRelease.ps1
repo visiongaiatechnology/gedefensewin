@@ -24,7 +24,7 @@ function Read-VgtText {
 }
 
 $version = (Read-VgtText $versionPath).Trim()
-Assert-Vgt ($version -match '^[56]\.[0-9]+\.[0-9]+(-beta\.[1-9][0-9]*)?$') 'VERSION is not a valid GeDefense release version.'
+Assert-Vgt ($version -match '^[567]\.[0-9]+\.[0-9]+(-beta\.[1-9][0-9]*)?$') 'VERSION is not a valid GeDefense release version.'
 
 $toolchainPath = Join-Path $projectRoot 'TOOLCHAINS.lock'
 $toolchain = @{}

@@ -60,6 +60,7 @@ type Engine struct {
 	networkThreatHits          atomic.Uint64
 	networkUncorrelated        atomic.Uint64
 	kineticMonitor             *kinetic.Monitor
+	kineticBlocker             *kineticInboundBlocker
 	trafficMonitor             *traffic.Sampler
 	kineticArmed               bool
 	kineticIncidents           []KineticIncident
@@ -80,6 +81,7 @@ type Engine struct {
 	threatEnforceMu          sync.Mutex
 	kineticRuntime           kineticRuntimeState
 	intelligenceWake         chan struct{}
+	policyWake               chan struct{}
 	policySettings           atomic.Pointer[PolicySettings]
 	policySettingsSource     string
 	policySettingsWarning    string
@@ -137,7 +139,7 @@ func NewEngine(root, protectionScript, firewallScript, allowScript, denyScript, 
 		_ = ledger.Append("sentinel.unavailable", "Sentinel store could not be opened; Killerdom, Paranoia, strict lineage, AMSI shield and Ghost Mode are DISABLED until repaired", sentinelErr.Error())
 	}
 	amsiOffset := getAmsiScanBufferOffset()
-	engine := &Engine{root: root, ledger: ledger, feeds: feeds, protection: protection, evaluator: Evaluator{}, kineticMonitor: kinetic.NewMonitor(), trafficMonitor: traffic.NewSampler(), analyses: make([]Analysis, 0, maximumAnalyses), networkFindings: make([]NetworkFinding, 0, maximumNetworkFindings), attackStories: make([]AttackStory, 0, maximumAttackStories), recentProcesses: make(map[uint32]recentProcess, 256), mode: "guarded", telemetry: "STARTING", protectionHealth: "STARTING", threatEnforcement: ThreatEnforcementStatus{State: "UNVERIFIED"}, intelligenceWake: make(chan struct{}, 1), sentinelStore: sentinelStore, amsiOffset: amsiOffset, dnsTunnel: NewDNSTunnelDetector()}
+	engine := &Engine{root: root, ledger: ledger, feeds: feeds, protection: protection, evaluator: Evaluator{}, kineticMonitor: kinetic.NewMonitor(), kineticBlocker: newKineticInboundBlocker(newKineticWFPSyncer()), trafficMonitor: traffic.NewSampler(), analyses: make([]Analysis, 0, maximumAnalyses), networkFindings: make([]NetworkFinding, 0, maximumNetworkFindings), attackStories: make([]AttackStory, 0, maximumAttackStories), recentProcesses: make(map[uint32]recentProcess, 256), mode: "guarded", telemetry: "STARTING", protectionHealth: "STARTING", threatEnforcement: ThreatEnforcementStatus{State: "UNVERIFIED"}, intelligenceWake: make(chan struct{}, 1), policyWake: make(chan struct{}, 1), sentinelStore: sentinelStore, amsiOffset: amsiOffset, dnsTunnel: NewDNSTunnelDetector()}
 	_ = engine.loadMode()
 	engine.loadKineticState()
 	engine.loadPolicySettings()
@@ -159,6 +161,9 @@ func (e *Engine) Run(stop <-chan struct{}) {
 		cancel()
 		workers.Wait()
 		e.closeStyxWFP()
+		if e.kineticBlocker != nil {
+			_ = e.kineticBlocker.Close()
+		}
 	}()
 	go func() { <-stop; cancel() }()
 	launch := func(run func()) { workers.Add(1); go func() { defer workers.Done(); run() }() }
@@ -169,6 +174,7 @@ func (e *Engine) Run(stop <-chan struct{}) {
 	events := make(chan ProcessEvent, 64)
 	health := make(chan time.Time, 8)
 	defenderEvents := make(chan defenderEvent, 32)
+	scriptBlockEvents := make(chan scriptBlockEvent, 64)
 	networkEvents := make(chan networkEvent, 128)
 	networkHealth := make(chan time.Time, 8)
 	wfpEvents := make(chan wfpBlockEvent, 128)
@@ -180,6 +186,7 @@ func (e *Engine) Run(stop <-chan struct{}) {
 	defer healthTicker.Stop()
 	launch(func() { (processWatcher{}).Run(ctx, events, health, faults) })
 	launch(func() { (defenderWatcher{}).Run(ctx, defenderEvents, faults) })
+	launch(func() { (scriptBlockWatcher{}).Run(ctx, scriptBlockEvents, faults) })
 	launch(func() { (networkWatcher{}).Run(ctx, networkEvents, networkHealth, networkFaults) })
 	launch(func() { (wfpBlockWatcher{}).Run(ctx, wfpEvents, wfpHealth, wfpFaults) })
 	launch(func() { e.styxLoop(ctx) })
@@ -238,6 +245,8 @@ func (e *Engine) Run(stop <-chan struct{}) {
 			e.evaluate(event)
 		case event := <-defenderEvents:
 			e.evaluateDefender(event)
+		case event := <-scriptBlockEvents:
+			e.evaluateScriptBlock(event)
 		case event := <-networkEvents:
 			e.evaluateNetwork(event)
 		case event := <-wfpEvents:
@@ -333,6 +342,263 @@ func (e *Engine) evaluateDefender(event defenderEvent) {
 	if disposition == DispositionBlock {
 		e.notifyEvent(notificationKindDefender, severity, detection, fmt.Sprintf("Defender event %d", event.EventID))
 	}
+}
+
+func (e *Engine) evaluateScriptBlock(ev scriptBlockEvent) {
+	if isTrackedChild(ev.PID) || (ev.ScriptPath != "" && isGeDefenseBinary(ev.ScriptPath)) {
+		return
+	}
+	var activeSigs map[string]bool
+	killerdomEnabled := true
+	if e.sentinelStore != nil {
+		cfg := e.sentinelStore.Config()
+		killerdomEnabled = cfg.KillerdomEnabled
+		activeSigs = cfg.ActiveSignatures
+	}
+	sigMatched, sigID, sigName := false, "", ""
+	if killerdomEnabled {
+		sigMatched, sigID, sigName = EvaluateKillerdomCLI(ev.ScriptText, activeSigs)
+	}
+	evRes := e.evaluator.Analyze(ProcessEvent{
+		TimestampUTC: ev.TimestampUTC,
+		PID:          ev.PID,
+		Image:        "powershell.exe",
+		CommandLine:  ev.ScriptText,
+	})
+	if !sigMatched && evRes.Disposition != DispositionBlock {
+		return
+	}
+	e.evaluated.Add(1)
+	signals := append([]string{"powershell.scriptblock.4104"}, evRes.Signals...)
+	detection := evRes.Detection
+	classification := evRes.Classification
+	severity := evRes.EffectiveSeverity
+	if sigMatched {
+		signals = appendUnique(signals, "killerdom."+strings.ToLower(sigID))
+		detection = fmt.Sprintf("KILLERDOM SCRIPTBLOCK [%s]: %s (sha256=%s)", sigID, sigName, ev.TextSHA256[:16])
+		classification = "Killerdom ScriptBlock Strike"
+		if severityRank(severity) < severityRank(SeverityHigh) {
+			severity = SeverityHigh
+		}
+	}
+	analysis := Analysis{
+		ID:                ev.TextSHA256[:32],
+		TimestampUTC:      ev.TimestampUTC,
+		InitialSeverity:   severity,
+		EffectiveSeverity: severity,
+		Disposition:       DispositionBlock,
+		Detection:         detection,
+		Classification:    classification,
+		ConfidenceBasis:   max(evRes.ConfidenceBasis, 9000),
+		PID:               ev.PID,
+		Image:             "powershell.exe",
+		Signals:           signals,
+		SignalCategories:  signalCategories(signals),
+		ResponseAuthority: sigMatched || evRes.ResponseAuthority,
+	}
+	mode := e.Mode()
+	settings := e.currentPolicySettings()
+	shouldKill := analysis.ResponseAuthority && mode != "monitor" && responsePolicyAllows(settings, severity)
+	resultTag := "detected"
+	if shouldKill {
+		if err := terminateScriptBlockHost(ev); err == nil {
+			e.blocked.Add(1)
+			resultTag = "terminated"
+		} else {
+			resultTag = "process-exited-or-denied"
+		}
+	}
+	storyResp := "SCRIPTBLOCK_BLOCKED"
+	if resultTag == "terminated" {
+		storyResp = "SCRIPTBLOCK_TERMINATED"
+	}
+	story := AttackStory{
+		ID:                fmt.Sprintf("sb-%d-%s", ev.RecordID, ev.TextSHA256[:12]),
+		StartedUTC:        ev.TimestampUTC,
+		UpdatedUTC:        ev.TimestampUTC,
+		PID:               ev.PID,
+		Image:             "powershell.exe",
+		ProcessAnalysisID: analysis.ID,
+		Severity:          severity,
+		Signals:           append([]string(nil), signals...),
+		Response:          storyResp,
+	}
+	e.mu.Lock()
+	e.analyses = append(e.analyses, analysis)
+	if len(e.analyses) > maximumAnalyses {
+		copy(e.analyses, e.analyses[len(e.analyses)-maximumAnalyses:])
+		e.analyses = e.analyses[:maximumAnalyses]
+	}
+	e.attackStories = append(e.attackStories, story)
+	if len(e.attackStories) > maximumAttackStories {
+		copy(e.attackStories, e.attackStories[len(e.attackStories)-maximumAttackStories:])
+		e.attackStories = e.attackStories[:maximumAttackStories]
+	}
+	e.mu.Unlock()
+	_ = e.ledger.Append("killerdom.scriptblock", fmt.Sprintf("pid=%d; rec=%d; sha256=%s; sig=%s", ev.PID, ev.RecordID, ev.TextSHA256[:16], sigID), resultTag)
+	e.notifyEvent(notificationKindBlock, severity, classification, detection)
+}
+
+// EvaluateAMSIContent evaluates a decoded AMSI snippet synchronously using
+// Killerdom CLI signatures (honoring SentinelStore config) and the MHX
+// evaluator, enforcing self-protection exemptions.
+func (e *Engine) EvaluateAMSIContent(event ProcessEvent) (Analysis, bool) {
+	if isGeDefenseSelfOrChild(event) {
+		return Analysis{}, false
+	}
+	var activeSigs map[string]bool
+	killerdomEnabled := true
+	if e != nil && e.sentinelStore != nil {
+		cfg := e.sentinelStore.Config()
+		killerdomEnabled = cfg.KillerdomEnabled
+		activeSigs = cfg.ActiveSignatures
+	}
+	sigMatched, sigID, sigName := false, "", ""
+	if killerdomEnabled {
+		sigMatched, sigID, sigName = EvaluateKillerdomCLI(event.CommandLine, activeSigs)
+	}
+	var eval Evaluator
+	if e != nil {
+		eval = e.evaluator
+	}
+	evRes := eval.Analyze(event)
+	if !sigMatched && (evRes.Disposition != DispositionBlock || !evRes.ResponseAuthority) {
+		return Analysis{}, false
+	}
+	signals := append([]string{"amsi.provider.content"}, evRes.Signals...)
+	classification := evRes.Classification
+	detection := evRes.Detection
+	severity := evRes.EffectiveSeverity
+	confidence := evRes.ConfidenceBasis
+	if sigMatched {
+		signals = appendUnique(signals, "killerdom."+strings.ToLower(sigID))
+		classification = "Killerdom AMSI Block"
+		detection = fmt.Sprintf("KILLERDOM AMSI [%s]: %s", sigID, sigName)
+		if severityRank(severity) < severityRank(SeverityHigh) {
+			severity = SeverityHigh
+		}
+		if confidence < 9500 {
+			confidence = 9500
+		}
+	}
+	evRes.EffectiveSeverity = severity
+	evRes.InitialSeverity = severity
+	evRes.Disposition = DispositionBlock
+	evRes.Detection = detection
+	evRes.Classification = classification
+	evRes.ConfidenceBasis = confidence
+	evRes.Signals = signals
+	evRes.SignalCategories = signalCategories(signals)
+	evRes.ResponseAuthority = true
+	return evRes, true
+}
+
+// RecordAMSIBlockCounter synchronously increments MHX evaluated/blocked
+// counters on the hot AMSI block path (two atomic adds, no locks or I/O) so
+// fast process exits never outrun the asynchronous observer goroutine.
+func (e *Engine) RecordAMSIBlockCounter() {
+	if e == nil {
+		return
+	}
+	e.evaluated.Add(1)
+	e.blocked.Add(1)
+}
+
+// RecordAMSIBlock records a synchronous AMSI provider block in MHX counters,
+// bounded analyses history, and operator notifications.
+func (e *Engine) RecordAMSIBlock(pid uint32, reason, contentSHA256 string, signals, categories []string, confidenceBasis int) {
+	e.recordAMSIBlock(pid, reason, contentSHA256, signals, categories, confidenceBasis, true)
+}
+
+// RecordAMSIBlockDetails records AMSI block analysis, attack story, and
+// optional containment when evaluated/blocked counters were already incremented
+// synchronously via RecordAMSIBlockCounter.
+func (e *Engine) RecordAMSIBlockDetails(pid uint32, reason, contentSHA256 string, signals, categories []string, confidenceBasis int) {
+	e.recordAMSIBlock(pid, reason, contentSHA256, signals, categories, confidenceBasis, false)
+}
+
+func (e *Engine) recordAMSIBlock(pid uint32, reason, contentSHA256 string, signals, categories []string, confidenceBasis int, countCounters bool) {
+	if e == nil {
+		return
+	}
+	now := time.Now().UTC()
+	id := contentSHA256
+	if len(id) > 32 {
+		id = id[:32]
+	}
+	if id == "" {
+		id = fmt.Sprintf("amsi-%d-%d", pid, now.UnixNano())
+	}
+	sigCopy := append([]string(nil), signals...)
+	catCopy := append([]string(nil), categories...)
+	if len(catCopy) == 0 && len(sigCopy) > 0 {
+		catCopy = signalCategories(sigCopy)
+	}
+	analysis := Analysis{
+		ID:                id,
+		TimestampUTC:      now,
+		InitialSeverity:   SeverityHigh,
+		EffectiveSeverity: SeverityHigh,
+		Disposition:       DispositionBlock,
+		Detection:         fmt.Sprintf("AMSI PROVIDER BLOCK: %s (sha256=%s)", reason, id),
+		Classification:    reason,
+		ConfidenceBasis:   max(confidenceBasis, 9000),
+		PID:               pid,
+		Image:             "powershell.exe",
+		Signals:           sigCopy,
+		SignalCategories:  catCopy,
+		ResponseAuthority: true,
+	}
+	if countCounters {
+		e.evaluated.Add(1)
+		e.blocked.Add(1)
+	}
+	storyResp := "AMSI_BLOCKED"
+	mode := e.Mode()
+	settings := e.currentPolicySettings()
+	if pid > 4 && mode != "monitor" && responsePolicyAllows(settings, SeverityHigh) && isCriticalAMSIBlock(reason, catCopy) {
+		if err := terminateAMSIHost(pid, now); err == nil {
+			storyResp = "AMSI_BLOCKED_AND_TERMINATED"
+			_ = e.ledger.Append("amsi.contain", fmt.Sprintf("pid=%d; reason=%s; sha256=%s", pid, reason, id), "terminated")
+		}
+	}
+	story := AttackStory{
+		ID:                "amsi-" + id,
+		StartedUTC:        now,
+		UpdatedUTC:        now,
+		PID:               pid,
+		Image:             "powershell.exe",
+		ProcessAnalysisID: analysis.ID,
+		Severity:          SeverityHigh,
+		Signals:           append([]string{"amsi.provider.block"}, sigCopy...),
+		Response:          storyResp,
+	}
+	e.mu.Lock()
+	e.analyses = append(e.analyses, analysis)
+	if len(e.analyses) > maximumAnalyses {
+		copy(e.analyses, e.analyses[len(e.analyses)-maximumAnalyses:])
+		e.analyses = e.analyses[:maximumAnalyses]
+	}
+	e.attackStories = append(e.attackStories, story)
+	if len(e.attackStories) > maximumAttackStories {
+		copy(e.attackStories, e.attackStories[len(e.attackStories)-maximumAttackStories:])
+		e.attackStories = e.attackStories[:maximumAttackStories]
+	}
+	e.mu.Unlock()
+	e.notifyEvent(notificationKindBlock, SeverityHigh, reason, analysis.Detection)
+}
+
+func isCriticalAMSIBlock(reason string, categories []string) bool {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(reason)), "mhx:") {
+		return true
+	}
+	for _, cat := range categories {
+		switch strings.ToLower(strings.TrimSpace(cat)) {
+		case "amsi_tamper", "memory", "credential":
+			return true
+		}
+	}
+	return false
 }
 
 func (e *Engine) evaluate(event ProcessEvent) {
@@ -453,10 +719,40 @@ func (e *Engine) evaluate(event ProcessEvent) {
 		copy(e.analyses, e.analyses[len(e.analyses)-maximumAnalyses:])
 		e.analyses = e.analyses[:maximumAnalyses]
 	}
+	if hasSignal(result.Signals, credentialACLTamperSignal) {
+		story := AttackStory{
+			ID:                "cred-acl-" + result.ID,
+			StartedUTC:        result.TimestampUTC,
+			UpdatedUTC:        result.TimestampUTC,
+			PID:               event.PID,
+			Image:             event.Image,
+			ProcessAnalysisID: result.ID,
+			Severity:          SeverityMedium,
+			Signals:           append([]string(nil), result.Signals...),
+			Response:          "CREDENTIAL_ACL_AUDIT",
+		}
+		e.attackStories = append(e.attackStories, story)
+		if len(e.attackStories) > maximumAttackStories {
+			copy(e.attackStories, e.attackStories[len(e.attackStories)-maximumAttackStories:])
+			e.attackStories = e.attackStories[:maximumAttackStories]
+		}
+	}
 	e.mu.Unlock()
+	if hasSignal(result.Signals, credentialACLTamperSignal) {
+		_ = e.ledger.Append("mhx.credential_acl", fmt.Sprintf("pid=%d; image=%s", event.PID, event.Image), "audited")
+	}
 	if result.Disposition == DispositionBlock {
 		e.notifyBlockingAnalysis(result)
 	}
+}
+
+func hasSignal(signals []string, target string) bool {
+	for _, s := range signals {
+		if s == target {
+			return true
+		}
+	}
+	return false
 }
 
 // terminateObserved is the single process-termination seam. Tests can replace

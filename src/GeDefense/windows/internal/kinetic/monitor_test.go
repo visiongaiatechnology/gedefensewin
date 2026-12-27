@@ -9,19 +9,19 @@ import (
 func TestCandidatesNeedBurstAndPortDiversity(t *testing.T) {
 	now := time.Date(2026, 10, 15, 0, 0, 0, 0, time.UTC)
 	m := NewMonitor()
-	for i := 0; i < 11; i++ {
-		if m.ObserveBlockedInbound("203.0.113.5", uint16(1000+i%3), now.Add(time.Duration(i)*time.Millisecond)) {
+	for i := 0; i < 3; i++ {
+		if m.ObserveBlockedInbound("203.0.113.5", uint16(1000+i%4), now.Add(time.Duration(i)*time.Millisecond)) {
 			t.Fatal("premature candidate")
 		}
 	}
-	if !m.ObserveBlockedInbound("203.0.113.5", 1002, now.Add(11*time.Millisecond)) {
+	if !m.ObserveBlockedInbound("203.0.113.5", 1003, now.Add(3*time.Millisecond)) {
 		t.Fatal("candidate missing")
 	}
-	if m.ObserveBlockedInbound("203.0.113.5", 1003, now.Add(12*time.Millisecond)) {
+	if m.ObserveBlockedInbound("203.0.113.5", 1004, now.Add(4*time.Millisecond)) {
 		t.Fatal("duplicate")
 	}
 	snap := m.Snapshot()
-	if snap.BlocksObserved != 13 || snap.BurstCandidates != 1 || snap.Mode != "OBSERVE_ONLY" {
+	if snap.BlocksObserved != 5 || snap.BurstCandidates != 1 || snap.Mode != "OBSERVE_ONLY" {
 		t.Fatal(snap)
 	}
 }
@@ -33,9 +33,9 @@ func TestSinglePortAndQuietPeriod(t *testing.T) {
 			t.Fatal("single port not diverse")
 		}
 	}
-	for i := 0; i < 12; i++ {
-		got := m.ObserveBlockedInbound("203.0.113.8", uint16(2000+i%3), now.Add(12*time.Second+time.Duration(i)*time.Millisecond))
-		if i == 11 && !got {
+	for i := 0; i < 4; i++ {
+		got := m.ObserveBlockedInbound("203.0.113.8", uint16(2000+i%4), now.Add(32*time.Second+time.Duration(i)*time.Millisecond))
+		if i == 3 && !got {
 			t.Fatal("quiet window did not reset")
 		}
 	}

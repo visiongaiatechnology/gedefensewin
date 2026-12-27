@@ -6,15 +6,18 @@ import (
 	"sync"
 	"time"
 
+	"github.com/visiongaiatechnology/gedefense/windows/internal/agentlease"
 	"github.com/visiongaiatechnology/gedefense/windows/internal/audit"
 	"github.com/visiongaiatechnology/gedefense/windows/internal/evidence"
 	"github.com/visiongaiatechnology/gedefense/windows/internal/geoip"
+	"github.com/visiongaiatechnology/gedefense/windows/internal/guardian"
 	"github.com/visiongaiatechnology/gedefense/windows/internal/hardening"
 	"github.com/visiongaiatechnology/gedefense/windows/internal/integrity"
 	"github.com/visiongaiatechnology/gedefense/windows/internal/mhx"
 	"github.com/visiongaiatechnology/gedefense/windows/internal/spyware"
 	"github.com/visiongaiatechnology/gedefense/windows/internal/startup"
 	"github.com/visiongaiatechnology/gedefense/windows/internal/titan"
+	"github.com/visiongaiatechnology/gedefense/windows/internal/waf"
 	"github.com/visiongaiatechnology/gedefense/windows/internal/winapi"
 	"github.com/visiongaiatechnology/gedefense/windows/internal/witness"
 	"github.com/visiongaiatechnology/gedefense/windows/internal/xdr"
@@ -165,14 +168,16 @@ type replayGuard struct {
 // while the session lock is held so handlers never read a session record that a
 // concurrent request may be rotating.
 type authContext struct {
-	master      bool
-	session     *sessionRecord
-	token       string
-	client      string
-	scopes      scope
-	viaCookie   bool
-	expires     time.Time
-	idleExpires time.Time
+	master       bool
+	agentLease   bool
+	agentLeaseID string
+	session      *sessionRecord
+	token        string
+	client       string
+	scopes       scope
+	viaCookie    bool
+	expires      time.Time
+	idleExpires  time.Time
 }
 
 func (a authContext) scopeNames() []string {
@@ -185,6 +190,9 @@ func (a authContext) scopeNames() []string {
 func (a authContext) identity() string {
 	if a.master {
 		return "master"
+	}
+	if a.agentLease {
+		return "agent-lease:" + a.client
 	}
 	if a.session != nil {
 		return "session:" + a.client
@@ -229,6 +237,23 @@ type Server struct {
 	windowCommands chan string
 	windowStateVal string
 	windowClientAt time.Time
+
+	guardianMu  sync.Mutex
+	guardian    *guardian.Manager
+	guardianDir string
+
+	agentLeaseMu  sync.Mutex
+	agentLease    *agentlease.Manager
+	agentLeaseDir string
+
+	wafMu         sync.Mutex
+	waf           *waf.Engine
+	wafConfigPath string
+
+	pwMu                 sync.Mutex
+	pwVerifyMu           sync.Mutex
+	pwState              passwordAuthState
+	operatorPasswordPath string
 
 	// now is the session/rate clock. It is time.Now in production and may be
 	// replaced by deterministic tests.
@@ -333,6 +358,7 @@ type IntegrityEngine interface {
 	Status() integrity.Status
 	Configure(bool, int) (integrity.Status, error)
 	Start() error
+	Cancel() (integrity.Status, bool)
 	Changes(int, int) ([]integrity.Change, error)
 }
 

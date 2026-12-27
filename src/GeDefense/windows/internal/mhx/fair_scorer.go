@@ -83,7 +83,8 @@ func CalculateFairScoreForEvent(event ProcessEvent, isAllowed bool, appName stri
 	}
 	if event.OriginalImageName != "" && event.ImagePath != "" {
 		base := filepath.Base(event.ImagePath)
-		if len(base) > 0 && len(event.OriginalImageName) <= 260 && !strings.EqualFold(base, event.OriginalImageName) {
+		orig := normalizeOriginalFilename(event.OriginalImageName)
+		if len(base) > 0 && len(orig) > 0 && len(event.OriginalImageName) <= 260 && !strings.EqualFold(base, orig) {
 			result.Score += 40
 			result.Factors = append(result.Factors, "PE-OriginalFilename weicht vom Dateinamen ab: "+event.OriginalImageName)
 		}

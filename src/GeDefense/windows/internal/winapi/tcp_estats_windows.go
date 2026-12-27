@@ -33,6 +33,9 @@ import (
 )
 
 const (
+	// TCPStateListen is MIB_TCP_STATE_LISTEN (used to distinguish accepted
+	// inbound server connections from outbound client dials).
+	TCPStateListen uint32 = 2
 	// TCPStateEstablished is MIB_TCP_STATE_ESTAB (the only state whose
 	// per-connection data counters are useful for egress telemetry).
 	TCPStateEstablished uint32 = 5

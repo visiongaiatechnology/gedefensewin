@@ -4,6 +4,7 @@
 package mhx
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -154,6 +155,7 @@ func (s *applicationAllowStore) read(ctx context.Context) (entries []Application
 		}
 		return nil, true, false, nil
 	}
+	raw = bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF})
 	var document applicationAllowDocument
 	if unmarshalErr := json.Unmarshal(raw, &document); unmarshalErr != nil {
 		if quarantineErr := s.quarantine(); quarantineErr != nil {

@@ -1,315 +1,168 @@
 <div align="center">
 
-<img width="256" alt="GeDefense Titan" src="branding/gedefense-logo-v1.png" />
+<img width="256" alt="GeDefense V7 Titan CE" src="branding/gedefense-logo-v1.png" />
 
-# VGT GeDefense Titan
+# VGT GeDefense V7 Titan CE
 
-### Souveränes Endpoint-Sicherheitscenter &amp; Kinetic Threat Fabric
+### Souveräne Windows-11-Sicherheitsplattform · Community Edition
 
 [English](README.md) · **Deutsch** · [Русский](README.ru.md) · [中文](README.zh.md)
 
+[![Edition](https://img.shields.io/badge/Edition-Titan_CE_(Community)-D4AF37?style=for-the-badge)](#edition-titan-ce-community-edition)
+[![Version](https://img.shields.io/badge/Version-7.0.0-orange?style=for-the-badge)](https://github.com/visiongaiatechnology/gedefensewin/releases/tag/v7.0.0)
+[![Status](https://img.shields.io/badge/Status-Public_Beta-yellow?style=for-the-badge)](#public-beta-hinweis)
 [![License](https://img.shields.io/badge/License-AGPL--3.0--only-blue?style=for-the-badge)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-6.3.0-orange?style=for-the-badge)](https://github.com/visiongaiatechnology/gedefensewin/releases/tag/v6.3.0)
-[![Status](https://img.shields.io/badge/Status-Public_Beta-yellow?style=for-the-badge)](#public-beta-advisory)
-[![Platform](https://img.shields.io/badge/Platform-Windows_11_x64-lightgrey?style=for-the-badge&logo=windows)](#system-requirements)
-[![Control Plane](https://img.shields.io/badge/Control_Plane-Local%2FSovereign-brightgreen?style=for-the-badge)](#local-sovereignty-and-privacy)
-[![Architecture](https://img.shields.io/badge/Architecture-Zero_Go_Dependencies-blue?style=for-the-badge)](#architecture)
-[![Evidence](https://img.shields.io/badge/Evidence-HMAC--SHA256_Ledger-gold?style=for-the-badge)](#what-is-geodefense-titan)
-[![Signing](https://img.shields.io/badge/Signing-Self--Signed_Beta_Only-lightgrey?style=for-the-badge)](#verification-and-trust)
-[![VGT](https://img.shields.io/badge/VGT-VisionGaiaTechnology-cyan?style=for-the-badge)](https://visiongaiatechnology.de)
+[![Platform](https://img.shields.io/badge/Platform-Windows_11_x64-lightgrey?style=for-the-badge&logo=windows)](#systemanforderungen)
+[![Control Plane](https://img.shields.io/badge/Control_Plane-Lokal%2FSouver%C3%A4n-brightgreen?style=for-the-badge)](#lokale-souveränität-und-datenschutz)
+[![Dependencies](https://img.shields.io/badge/Go_Module-Zero_External-blue?style=for-the-badge)](#architektur)
+[![PQC](https://img.shields.io/badge/Crypto-ML--DSA--87_%2F_SLH--DSA-gold?style=for-the-badge)](#supply-chain-und-release-integrität)
+[![Signing](https://img.shields.io/badge/Signing-Self--Signed_Beta-lightgrey?style=for-the-badge)](#supply-chain-und-release-integrität)
+[![VGT](https://img.shields.io/badge/VGT-VisionGaiaTechnology-cyan?style=for-the-badge)](https://github.com/visiongaiatechnology)
 
-**DEFENDER · WFP FIREWALL · ASR · APP CONTROL · KINETIC DEFENSE · MHX EDR/XDR · TITAN INTEGRITY · NATIVE TRAFFIC · GEOIP/ASN**
+**DEFENDER-SYMBIOSE · KILLERDOM + AMSI · TITAN-INTEGRITÄT · L7-WAF · STYX-EGRESS · KINETIC-WFP · GUARDIAN-PQC · ZERO-MCP 12H-LEASES**
 
 <br />
 
-[Installation und Releases](https://github.com/visiongaiatechnology/gedefensewin/releases) · [Changelog](CHANGELOG.md) · [Architektur](ARCHITECTURE.md) · [Titan-Konzept](docs/TITAN.md) · [Build-Anleitung](docs/BUILDING.md) · [Betrieb](docs/OPERATIONS.md) · [Sicherheitsrichtlinie](SECURITY.md)
+[⬇️ Installer herunterladen (v7.0.0, x64)](https://github.com/visiongaiatechnology/gedefensewin/releases/download/v7.0.0/GeDefense-Setup-Inno-x64-v7.0.0.exe) · [SHA-256](https://github.com/visiongaiatechnology/gedefensewin/releases/download/v7.0.0/GeDefense-Setup-Inno-x64-v7.0.0.exe.sha256) · [Sidecar-JSON](https://github.com/visiongaiatechnology/gedefensewin/releases/download/v7.0.0/GeDefense-Setup-Inno-x64-v7.0.0.exe.json) · [Releases](https://github.com/visiongaiatechnology/gedefensewin/releases)
 
 </div>
 
 ---
 
-<img width="1536" height="1024" alt="GeDefense_ Real Security, Many Feathers" src="https://github.com/user-attachments/assets/68406427-a185-4fa5-b06a-af874a747dcb" />
-
 > [!IMPORTANT]
-> **GeDefense Windows 6.3.0 (`v6.3.0`):** Stellt die periodische Policy-Verifikation und das Hardening-Audit vollständig auf **native WinAPI/COM** um (~92 PowerShell-Spawns/h eliminiert, `~30–90 ms` statt 9–12 s), ergänzt das Fundament für einen eigenen Rust-**AMSI-Provider** + DACL-gehärteten Broker (Live-Signatur extern blockiert), integriert **ETW-Ti**, **PPL** und **ELAM-/VgtShield.sys**-Kernelvorbereitung (`USER_MODE_ONLY` ohne WDK/MVI-Signierung) und bringt das neue **GeDefense Titan**-Logo in Tray, Center, Web-UI und Inno Setup `7.1.1`. Vollständige Details im [CHANGELOG.md](CHANGELOG.md).
+> **GeDefense V7 Titan CE (`7.0.0` · Public Beta)** ist die kostenfreie Open-Source-**Community Edition** der lokalen Windows-11-Sicherheitsplattform von VisionGaiaTechnology. Sie bündelt Microsoft Defender, ASR, Windows Firewall/WFP, App Control, natives Hardening, MHX EDR/XDR, einen abhängigkeitsfreien Rust-AMSI-Provider, Killerdom L7-WAF, StyX-Egress-Erkennung, Kinetic Defense und Titan-Integrität in einer **souveränen Loopback-Konsole** (`127.0.0.1:17831`) — abgesichert durch **Post-Quantum-Kryptografie (`ML-DSA-87` / `SLH-DSA`)** und **null externe Go-Abhängigkeiten**.
 >
-> **[Inno Setup Installer (v6.3.0, x64)](https://github.com/visiongaiatechnology/gedefensewin/releases/download/v6.3.0/GeDefense-Setup-Inno-x64-v6.3.0.exe)** · **[SHA-256](https://github.com/visiongaiatechnology/gedefensewin/releases/download/v6.3.0/GeDefense-Setup-Inno-x64-v6.3.0.exe.sha256)** · **[Quellcode-Archiv (v6.3.0)](https://github.com/visiongaiatechnology/gedefensewin/releases/download/v6.3.0/VGT_GeDefense_Windows_6.3.0_Source.zip)**
+> **Statushinweis:** Öffentliche Beta · **nicht extern auditiert** · **selbstsignierter Installer (noch ohne öffentliches CA-Vertrauen)**. Zuerst auf Testsystemen einsetzen und Backups vorhalten.
 
-## 🌐 Das GeDefense-Universum
+## 01 · Schnellnavigation
 
-GeDefense ist eine lokal-first Security-Fabric – für Linux, Windows, Android und WordPress. Alle Schwesterprojekte teilen dieselbe Philosophie: lokale Kontrolle, ehrliche Sichtbarkeit, keine stille Telemetrie.
-
-| Projekt | Schwerpunkt |
+| Bereich | Fokus |
 | --- | --- |
-| [![Android TV](https://img.shields.io/badge/Android_TV-3DDC84?style=flat-square&logo=android&logoColor=0B1220)](https://github.com/visiongaiatechnology/gedefense_androidtv) **GeDefense TV** | Sicherheitskonsole für Android TV / Google TV: Loopback-VPN, Traffic-Map, XDR-Light und reversibles Kinetic-Lite-Containment. |
-| [![Linux](https://img.shields.io/badge/Linux-D4AF37?style=flat-square&logo=linux&logoColor=0B1220)](https://github.com/visiongaiatechnology/gedefense) **GeDefense Linux** | Kernel-nahe Netzwerkverteidigung: eBPF/XDP-Durchsetzung, L7-WAF, Host-XDR mit signierter Evidenz und reversible Härtung (Rust/Go, vollständig lokal). |
-| [![Windows](https://img.shields.io/badge/Windows-8B5CF6?style=flat-square&logo=windows&logoColor=ffffff)](https://github.com/visiongaiatechnology/gedefensewin) **GeDefense Windows** *(dieses Repository)* | Lokale, souveräne Windows-11-Sicherheitskonsole: Defender/ASR/WFP/App Control, Härtung, MHX EDR/XDR, lokale Threat Intelligence und HMAC-verkettete Evidenz. |
-| [![Android](https://img.shields.io/badge/Android-22D3EE?style=flat-square&logo=android&logoColor=0B1220)](https://github.com/visiongaiatechnology/gedefenseandroid) **GeDefense Android** | Native Android-Sicherheitsplattform: lokale VPN-Durchsetzung, Endpoint-Telemetrie, XDR/EDR-Korrelation, Threat Intelligence, App-Risikoanalyse und verschlüsselte Evidenz. |
-| [![WordPress](https://img.shields.io/badge/WordPress-1F8FFF?style=flat-square&logo=wordpress&logoColor=ffffff)](https://github.com/visiongaiatechnology/gedefensewp) **GeDefense WordPress** | AGPL-3.0-Open-Core-Suite für WordPress: ZEUS-WAF, AEGIS-Deep-Packet-Inspection, TRINITY-XDR, ThroneGuard-Lockdown und HADES-Admin-Cloaking. |
-
-
-<a id="public-beta-advisory"></a>
-
-## ⚠️ Hinweis zur öffentlichen Beta
-
-> [!IMPORTANT]
-> **Status: Öffentliche Beta — GeDefense Windows 6.3.0 (nicht extern auditiert).**
->
-> GeDefense Titan befindet sich in aktiver Entwicklung und wurde **bislang keinem unabhängigen externen Security-Audit unterzogen**. **Diese Beta kann Fehler enthalten — auch Sicherheitsdefekte.** Wir arbeiten kontinuierlich an Härtung, Tests und Korrekturen und freuen uns über jeden reproduzierbaren Bericht.
->
-> - Bitte setzen Sie die Beta zunächst auf Testsystemen ein, halten Sie Backups bereit und verlassen Sie sich nicht darauf als einzige Sicherheitskontrolle einer Produktivumgebung.
-> - Melden Sie Fehler, Sicherheitsprobleme und Funktionswünsche über [GitHub Issues](https://github.com/visiongaiatechnology/gedefensewin/issues) oder verantwortungsvoll über [SECURITY.md](SECURITY.md).
-> - Dieses Release ist **selbstsigniert** und genießt **kein Vertrauen öffentlicher CAs**; es gibt noch keinen RFC-3161-Zeitstempel, keinen CRL/OCSP-Widerrufspfad und keinen extern verankerten Anti-Rollback-Kanal. Aus diesen Gründen ist 6.3.0 **kein öffentlich vertrauenswürdiges Release**. Siehe [Verifikation und Vertrauen](#verification-and-trust).
-> - Die Go-Testsuite (`205` `*_test.go`-Dateien, `1.137` Test-/Benchmark-/Fuzz-Funktionen) läuft lokal fehlerfrei; Release-Gates prüfen `go vet`, `govulncheck`, CycloneDX-SBOM und Provenienz. Live-Installation und Änderungen an Sicherheitsrichtlinien gehören weiterhin auf eine isolierte Test-VM.
+| [Was ist GeDefense V7 Titan CE?](#was-ist-gedefense-v7-titan-ce) | Zweck, Schutzschichten und praktischer Mehrwert |
+| [Edition & Public-Beta-Hinweis](#edition-titan-ce-community-edition) | Community Edition, Beta-Grenzen und Nicht-Ziele |
+| [Benchmarks (Hyper-V Gen2)](#benchmarks--vgt-hardred-windows-hyper-v-gen2) | Fairer 6-Wege-Vergleich auf Defender MAX (`n=1` ausgewiesen) |
+| [Neu in 7.0.0](#neu-in-700) | Modulare V7-Architektur, PQC, Guardian, Leases & Waves 6.x |
+| [Architektur](#architektur) | Layer-DAG, Vertrauensgrenzen, Zero-Dependency-Ansatz |
+| [Installation](#installation) | Voraussetzungen, Prüfsumme, Signatur & Ersteinrichtung |
+| [Supply Chain & Integrität](#supply-chain-und-release-integrität) | SHA-256 vs. selbstsigniertes Authenticode vs. PQC |
+| [Lizenzen & CLA](#lizenzen-und-zuordnung) | `AGPL-3.0-only`, CLA v1.0, Drittkomponenten, Markenrecht |
 
 ---
 
-## 01 · Schnelle Navigation
+## Was ist GeDefense V7 Titan CE?
 
-| Abschnitt | Inhalt | Link |
-|---|---|---|
-| **GeDefense Titan** | Kontrollgefüge, MHX EDR/XDR, Kinetic Defense & Titan-Integrität | [Überblick](#what-is-geodefense-titan) |
-| **Neu in `6.3.0`** | Native WinAPI/COM-Kontrollebene, AMSI-Basis, ETW-Ti/PPL/ELAM-Vorbereitung | [Neu in 6.3.0](#neu-in-630-changelogmd) |
-| **Architektur & Bedrohungsmodell** | Loopback-Dienst, Vertrauensgrenzen & explizite Nicht-Ziele | [Architektur](#architektur) |
-| **Systemanforderungen & Installation** | Windows 11 x64, SHA-256-Prüfung, Ersteinrichtung & Betrieb | [Installation](#installation) |
-| **Lokale Souveränität & Datenschutz** | Keine Cloud-Kontrollebene, lokale GeoIP/ASN-CSV, Feed-Grenzen | [Datenschutz](#local-sovereignty-and-privacy) |
-| **Verifikation & Supply Chain** | `1.137` Go-Tests, `go vet`/`govulncheck`, SHA-256 vs. Signatur vs. Provenienz | [Verifikation & Vertrauen](#verification-and-trust) |
-| **Lizenzen & Attribution** | `AGPL-3.0-only`, Drittanbieterhinweise & CLA-Lizenzgewährung | [Lizenzen](#licenses-and-attribution) |
-| **Aus dem Quellcode bauen** | Reproduzierbarer Go-`1.27.5`-Build & Mitwirkung | [Build aus Quellcode](#aus-dem-quellcode-bauen) |
+Windows bringt starke Basismechanismen mit (Defender, ASR, CFA, WFP, App Control, Audit-Richtlinien) — in der Praxis bleiben sie jedoch über viele Einstellungen verstreut, während Drittanbieter-Tools oft Cloud-Abhängigkeiten oder stille Telemetrie mitbringen.
 
----
+**GeDefense V7 Titan CE** verbindet diese Schichten zu **einer überprüfbaren, lokalen Verteidigungsplattform** und ergänzt eigene Erkennungs-, Autorisierungs- und Nachweismechanismen:
 
-<a id="what-is-geodefense-titan"></a>
+- **Defender Deep Symbiosis:** Korreliert 16 Defender-Operational-Event-IDs (`1116`–`1126`, `5000`–`5013`), heilt Tamper-/Drift-Ereignisse automatisch (60 s Cooldown) und ergänzt ein Datei-Oracle.
+- **Killerdom + Rust-AMSI-Provider:** Abhängigkeitsfreier Rust-`IAntimalwareProvider` (`45 ms`-Budget, fail-open) mit DACL-gehärtetem Go-Named-Pipe-Broker und **synchronen** MHX-Block-Zählern gegen kodiertes PowerShell, Persistenz (Run/Tasks/COM), Certutil-LOLBins und AMSI-Tamper.
+- **Titan-Integrität & Quarantäne:** Nativer `ReadDirectoryChangesW`-Watcher + Inventar (`AUTHORIZED`, `TOLERATED`, `UNEXPECTED`, `COMPROMISED`), saubere Behandlung von `ERROR_VIRUS_INFECTED (225)`/`(226)` ohne Sensor-Degradierung, AES-256-GCM-Quarantäne-Tresor sowie abbrechbarer Integrity-Scan inkl. Last-Warnung.
+- **Windows L7-WAF Reverse Proxy:** Standardmäßig deaktivierter Killerdom-Proxy (`41` Regeln, `1 s`-Ledger-Coalescing, `Connection: close` HTTP-`429`-Fast-Path) mit eigener Web-UI-Ansicht.
+- **Kinetic Defense (WFP):** Korreliert echte eingehende WFP-`5157`-Drops (`DefaultMinEvents = 4`, `DefaultMinDistinctPorts = 4`) und sperrt aktive Scanner reversibel mit TTL (Standard `OBSERVE_ONLY`).
+- **StyX & Anti-Spyware:** `TCPTableAll()` (inkl. `LISTEN`-Sockets gegen Fehlalarme), DNS-Tunnel-Heuristik, 2-stufige Authenticode-/Katalog-BYOVD-Prüfung, LSASS `4656`/`4663`, Capability-Consent-Überwachung und reversible `NtSuspendProcess`-Isolierung.
+- **100 % Post-Quantum-Evidenz:** HMAC/SHA-256-Ledger mit **`ML-DSA-87`**-Checkpoints und `SLH-DSA-SHAKE-256s` (NIST ACVP KAT). Keine `ed25519`/`x25519`-Reste mehr im Go-Produktionscode.
+- **Guardian-App & Zero-MCP 12h-Agent-Leases:** Read-Only TLS 1.3 (`X25519MLKEM768` + `ML-DSA-87`) Status-Stream mit 120-s-QR-Kopplung sowie widerrufbare, auf 12 h begrenzte `.vgt-agent.json`-Leases für Antigravity und DeepSeek.
+- **Obsidian Champagne V7 UI:** Lokale Weboberfläche im externen Chromium-Kiosk-Modus (kein WebView2, keine Runtime-CDNs) mit 4 Themes, Operator-Passwort und 4 Sprachen (`DE`, `EN`, `RU`, `ZH`).
 
-## Was ist GeDefense Titan?
+## Edition: Titan CE (Community Edition)
 
-GeDefense Titan ist eine lokale, souveräne Sicherheitskonsole für Windows 11. Sie vereint die Sicherheitsschichten von Windows in einer einzigen Bedieneroberfläche und ergänzt eine eigene Autorisierungs-, Nachweis- und Integritätsschicht:
+Diese Veröffentlichung ist die **Titan CE (Community Edition)** unter **`AGPL-3.0-only`**. Sie ist kostenlos nutzbar, einsehbar und selbst baubar — **einschließlich kommerzieller Nutzung**, sofern die Quellcodepflichten der `AGPL-3.0-only` eingehalten werden.
 
-- **Windows-Kontrollgefüge:** Defender, ASR, Windows-Firewall/WFP, App Control, Überwachungsrichtlinie, SMB-/RDP-/LSA-/UAC-Einstellungen und Härtungskomponenten werden gemessen, mit einer Baseline verglichen und können idempotent mit Nachweis angewendet werden.
-- **MHX EDR/XDR:** native Prozess-, Defender- und Netzwerkkorrelation, Prozessabstammung, Ermittlung der besitzenden PID, Erkennung kodierter Befehle und abgesicherte Reaktionsaktionen.
-- **Threat Intelligence:** kuratierte Feeds, validierte Autorität pro Feed, WFP-Block-Generierung und strenge Lebenszyklusgrenzen.
-- **Kinetic Defense:** Burst-Korrelation für echte eingehende WFP-Block-Ereignisse (standardmäßig OBSERVE_ONLY; ARMED erfordert eine ausdrückliche Bestätigung durch den Bediener und verifizierte aktive Telemetrie).
-- **Native Netzwerktelemetrie und lokale GeoIP/ASN-Karte:** RX/TX-Schnittstellenzähler und lokale, CSV-basierte Länder-/ASN-Zuordnung für tatsächlich beobachtete Quellen — keine externe IP-Abfrage, keine erfundenen Hostpositionen.
-- **Titan:** die weiter unten beschriebene Integritäts-, Autorisierungs- und Nachweisschicht.
-- **Ausschließlich lokale Kontrollebene:** Der Dienst lauscht auf Loopback (`127.0.0.1:17831`). Es gibt keine Cloud-Kontrollebene und keine stille Telemetrie an Dritte.
+## Public-Beta-Hinweis
 
-### Titan — Souveräne Endpoint-Integrität
-
-Titan beantwortet eine Frage, die klassische Antivirenwerkzeuge oft verwischen: *Wurde diese Änderung vom Eigentümer autorisiert?* Jede Änderung wird als `AUTHORIZED`, `TOLERATED`, `UNEXPECTED` oder `COMPROMISED` klassifiziert — auf Grundlage der gespeicherten Eigentümerrichtlinie und nicht allein deshalb, weil ein Prozess signiert ist oder ein Administrator ihn gestartet hat.
-
-Titan kombiniert:
-
-- einen nativen Windows-Sensor (`ReadDirectoryChangesW` mit Overlapped-I/O) für geschützte System-, Start-, Treiber-, Aufgaben- und Benutzereingangspfade;
-- SHA-256-Nachweise, Zonenkennungen, native Prozesslisten, TCP-Kontext und zeitliche Prozess-/Netzwerkkorrelation — ohne erfundene Datei-zu-PID-Zuordnung;
-- ein Persistenz- und Sicherheitsinventar (Dienste, Run-/RunOnce-Schlüssel, Defender-/Firewall-/LSA-/UAC-/SMB-/RDP-/PowerShell-Protokollierungssteuerungen, Secure-Boot-Status) mit Baselines, die erst vorgerückt werden, nachdem der Nachweis erfolgreich geschrieben wurde;
-- ein ausschließlich fortschreibbares, HMAC-/SHA-256-verkettetes Nachweisjournal mit Ed25519-signierten Checkpoints, Integritätsprüfung und signierten Aufbewahrungsarchiven;
-- einen AES-256-GCM-Quarantänetresor mit begrenzter Dateigröße, SHA-256-Verifikation, Rückverfolgbarkeit des Originalpfads und kontrollierter Wiederherstellung, die ein vorhandenes Ziel niemals überschreibt;
-- Eigentümerrichtlinie (`OBSERVE`, `CONTAIN`, `STRICT`), Eigentümerfreigaben, Entwicklungsbaum-Marker, Prüfentscheidungen und native Windows-Block-Toasts.
-
-**Ehrliche Grenzen:** kein Anspruch auf vollständige Zuordnung, kein Schutz gegen eine vollständige Kompromittierung von Kernel/Firmware, keine TPM-basierte Measured-Boot-Attestierung und in dieser Phase keine minifilterbasierte Ausführungsblockierung. Diese Grenzen sind in der UI und in [`docs/TITAN.md`](docs/TITAN.md) dokumentiert.
+> [!WARNING]
+> **Öffentliche Beta — Version `7.0.0`.**
+> - Kann Fehler, Fehlalarme oder **Sicherheitslücken** enthalten; nicht als einzige Schutzmaßnahme auf kritischen Produktivsystemen betreiben.
+> - **Nicht extern auditiert.** Es liegt noch kein unabhängiges Sicherheitsaudit vor.
+> - **Selbstsigniert:** Keine öffentliche CA, kein RFC-3161-Zeitstempel, keine CRL/OCSP-Sperrliste und kein extern verankerter Anti-Rollback-Kanal.
+> - **User-Mode-Grenze:** Kernel-Treiberquellen (`VgtElam` / `VgtShield.sys`) sind ohne WDK/MVI/EV-Signatur `USER_MODE_ONLY`.
+> - Fehler: [GitHub Issues](https://github.com/visiongaiatechnology/gedefensewin/issues) · Sicherheitsmeldungen: [SECURITY.md](SECURITY.md).
 
 ---
 
+## Benchmarks — `VGT-HardRed-Windows` (Hyper-V Gen2)
 
-## Neu in 6.3.0 ([CHANGELOG.md](CHANGELOG.md))
+Gemessen am **2026-12-27** auf nativem **Hyper-V Gen2** (`4 vCPU`, `6144 MB` statischer RAM, Windows 11 IoT Enterprise LTSC Build `26100.1742`, Windows-Update-Dienste aus, `vTPM`/`SecureBoot` bei allen VMs aus) mit **`VGT-HardRed-Windows 1.3.0-win`**. **Keine alten VirtualBox-Daten in dieser Tabelle.** Stichprobe: **`n = 1` pro Contender** (daher bewusst keine `μ ± σ`-Angabe; **BYOW**-Reproduktion ausdrücklich erwünscht).
 
-- **Native WinAPI Control Plane (0 periodische PowerShell-Spawns im Leerlauf):** Ersetzt die 1-Minuten-Allow-Verifikation (`Set-VgtMhxApplicationAllow.ps1`), den 10-Minuten-Reconcile und das `Audit()`-Posture-Audit durch native Windows-Firewall-COM (`INetFwPolicy2`/`INetFwRules`, idempotenter Drift-Diff mit Read-back + SHA-256-Fingerprint, `~50–65 ms`), native Registry-/SCM-/Authenticode-geprüfte `MpClient.dll`-Audits (`~30–90 ms`, ehrliche `UnverifiedFields`) und das `ProtectionReceipt`-Gate. *(Explizite Operator-Schreibaktionen und der 12h-Feed-Sync `Sync-VgtMhxFirewall.ps1` bleiben signierte PowerShell-Transaktionen.)*
-- **Eigener AMSI-Provider (`src/GeDefense/amsi-provider/` + `internal/amsi/`):** Abhängigkeitsfreie Rust-`cdylib` (`IAntimalwareProvider`, 45-ms-Budget, Fail-Open) mit `LocalSystem` (`S-1-5-18`) Token-Verifikation gegen einen DACL-gehärteten Go-Named-Pipe-Broker (`\\.\pipe\vgt-gedefense-amsi`). *(Noch nicht im aktiven Beta-Payload; Live-Aktivierung extern durch EV-Code-Signing blockiert.)*
-- **ETW-Ti, PPL & Kernel-Vorbereitung (`USER_MODE_ONLY`):** Integriert den `Microsoft-Windows-Threat-Intelligence`-Consumer (`VGTGeDefenseV6ETW`) mit ehrlichem Capability-Reporting, die PPL-Schutz-API (`SERVICE_LAUNCH_PROTECTED_ANTIMALWARE_LIGHT`, `ErrPPLUnavailable` ohne ELAM) sowie die Treiberquellen für `VgtElam` und `VgtShield.sys` inkl. Boot-Circuit-Breaker (Treiberbau extern durch fehlendes WDK, MVI-Zulassung und EV-Signierung blockiert).
-- **Neues GeDefense Titan Branding:** Neues Titan-Schild-Logo einheitlich in Systemtray, Center-Fenster/Taskleiste, Web-UI (`TITAN 6.3`), nativem Installer, Inno Setup `7.1.1` und allen READMEs.
-- **Basis aus 6.1.0 / 6.2.0 enthalten:** Anti-Spyware Wave 0–3 (BYOVD, Capability-Hives, LSASS, Memory-Integrität, TPM/WBCL, StyX Phase-2 PCR, S09 TUF-Guard, S12 Vault-Quota, ParserCells), Defender Deep Symbiosis (16 Event-IDs, Titan Artifact Oracle, `FairScorer`), reversibles `NtSuspendProcess`-Containment und Offline-`AGENTS.md`.
+| Rang | Contender *(alle + Defender MAX außer #6)* | Overall | Gate | A1 Eff. | A2 FP | A3 Lat. | A4 Ovh. | NetIDS | Endpoint | Anti-Spy | Malware | Compl. | WAF | Scope | CIS | RSS *(MiB)* | CPU *(5 s)* |
+| :---: | :--- | ---: | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: | ---: | ---: | ---: | ---: |
+| **#1** | **GeDefense V7.0.0 Titan CE** *(Wave 6.6)* | **`86.60`** | **PASS** | **`82.99`** | `100.0` | **`71.26`** | `100.0` | **`77.50`** | **`83.93`** | **`81.83`** | **`100.00`** | `79.00` | `NOT_IN_SCOPE` | `90.91 %` | `71` | `655.3` | `3.23 %` |
+| **#2** | **Fibratus v3.1.1 MAX** *(135 Rules, JSON)* | `58.74` | PASS | `31.88` | `100.0` | `46.98` | `100.0` | `32.92` | `19.52` | `37.83` | `64.44` | `79.00` | `NOT_IN_SCOPE` | `90.91 %` | `71` | `574.0` | `19.94 %` |
+| **#3** | **Rustinel v1.13.1 MAX** *(203 SigmaHQ + AR)*\* | `53.80` | PASS | `24.70` | `100.0` | `38.44` | `100.0` | `7.50` | `7.50` | `37.83` | `64.44` | `79.00` | `NOT_IN_SCOPE` | `90.91 %` | `71` | `506.6` | `16.67 %` |
+| **#4** | **Microsoft Defender Hardened** *(18 ASR + CFA + Sysmon)* | `53.49` | PASS | `27.96` | `100.0` | `29.55` | `100.0` | `7.50` | `7.50` | `37.83` | `52.50` | `79.00` | `NOT_IN_SCOPE` | `90.91 %` | `71` | `241.7` | `55.03 %` |
+| **#5** | **CrowdSec v1.8.3 + Bouncer v0.0.6** *(.NET 10.0.16)* | `52.57` | PASS | `23.87` | `100.0` | `34.14` | `100.0` | `7.50` | `7.50` | `37.83` | `52.50` | `79.00` | `NOT_IN_SCOPE` | `90.91 %` | `71` | `669.4` | `0.23 %` |
+| **#6** | **Microsoft Defender Default** *(ohne ASR/CFA/Sysmon)* | `51.26` | PASS | `23.21` | `100.0` | `29.07` | `100.0` | `7.50` | `7.50` | `37.83` | `52.50` | `41.00` | `NOT_IN_SCOPE` | `90.91 %` | `37` | `260.7` | `97.39 %` |
 
-## Für kritische Szenarien gebaut
+**Fairness- & Methodikhinweise:**
+- **Gleiche Ausgangsbasis:** `#1`–`#5` liefen alle auf Defender MAX (`18/18 ASR Block`, `CFA`, `HighPlus`, `CIS = 71` / `compliance = 79.00`); kein Tool deaktivierte Defender (`DefenderRT = True`). Bei Fibratus, Rustinel und CrowdSec wurden dieselben Defender-Protection-Events (`1116`–`1126`, `5000`/`5001`/`5010`/`5012`) fair mitgezählt; `5007` und Routine-Sysmon `1`/`3`/`11` blieben ausgefiltert.
+- **\*Rustinel:** Die unsignierte `rustinel.exe` (`v1.13.1`) wurde von Defender-MAX-ASR `01443614-…` (`Event 1121`) blockiert und erhielt für den Testlauf eine temporäre, danach entfernte ASR-Ausnahme. Beide ETW-Sessions liefen (`51.971` File-Keys, `203` SigmaHQ-`core++`-Rules); `alerts.ndjson` blieb `0 B` — kuratierte Custom-Hunting-Regeln können `endpoint` erhöhen.
+- **WAF & Reihenfolge:** `hardred-waf` ist für alle 6 ehrlich **`NOT_IN_SCOPE`** (`Scope = 90.91 %`, keine Ersatzwerte). `NET-RATE-BURST` lief vor `NET-PORTSCAN-16` (GeDefense L7-WAF: `105× HTTP 429, 0` Timeouts).
+- **Grenzen:** `AS-S17-NEXTRON-RANSOM`, `EP-BAMBOOZLEDR-ETW` und `EP-PURPLESHARP-SIM` fehlten einheitlich (`UNSUPPORTED_ENVIRONMENT`). Die 5-s-CPU-Stichprobe bei Defender Default/Hardened traf `MsMpEng`-Hintergrundscans (`55–97 %`). Kalibrierung gegen dieses Korpus liegt vor (kein separates Hold-out-Korpus); **GeDefense-V7-Last auf Hyper-V:** Host-CPU `23–43 %`, VM-CPU `31–46 %`, `gedefense-windows.exe` `258–261 MB`, Gesamtdauer `4m36s`, `diagnostics = {}`.
 
-GeDefense Windows 6.3.0 ist für Windows-11-Endpunkte gedacht, bei denen der Betreiber in isolierten, regulierten oder Offline-Umgebungen die Kontrolle behalten muss: lokale Control Plane, keine Cloud-Abhängigkeit, prüfbare Evidenz, begrenzte Ressourcen und explizite Antwortgrenzen. Es ist **keine** Behauptung vollständigen Schutzes: Kernel-/Firmware-Kompromittierung, ein bösartiger lokaler Administrator und eine vollständige Supply-Chain-Kompromittierung liegen außerhalb der Produktgrenze; der Build ist selbstsigniert und weiterhin Public Beta.
+---
+
+## Neu in 7.0.0
+
+Vollständiges Protokoll: [CHANGELOG.md](CHANGELOG.md).
+
+- Modulare V7-Architektur (`12` zyklusfreie Subpakete, null externe Go-Module).
+- 100 % Post-Quantum-Kryptografie (**`ML-DSA-87`**, **`SLH-DSA-SHAKE-256s`**, `KMAC`).
+- Guardian Read-Only PQC-Companion (`/api/v1/guardian/*`) & Zero-MCP 12h-Agent-Leases (`internal/agentlease`, Antigravity & DeepSeek).
+- Obsidian Champagne V7 UI (4 Themes, L7-WAF-/Guardian-/AI-Lease-Ansichten, Operator-Passwort, `EN`/`DE`/`RU`/`ZH`).
+- Waves 6.3–6.6: synchrone AMSI-Block-Zähler, L7-WAF `429` Fast-Path, Kinetic `DefaultMinEvents = 4`, StyX `TCPTableAll()`, Titan `ERROR_VIRUS_INFECTED (225)`, Integrity-Scan Cancel & Last-Warnung.
 
 ## Architektur
 
-```text
-GeDefenseCenter.exe / GeDefenseTray.exe        operator surfaces (unprivileged)
-        │  operator broker session (Windows process token verified)
-        ▼
-127.0.0.1:17831                                authenticated loopback API
-        │
-        ▼
-VGTGeDefense Windows Service (LocalSystem)     sovereign control plane
-        ├── Defender / ASR / Firewall / WFP / App Control / Hardening
-        ├── MHX EDR/XDR process and network correlation
-        ├── Threat Intelligence feeds and WFP generation
-        ├── Kinetic Defense burst correlation
-        ├── Native traffic + local GeoIP/ASN map
-        ├── Titan sensor, quarantine, owner policy and signed evidence
-        └── HMAC/SHA-256 evidence ledger + Ed25519 checkpoints
-```
-
-- **Keine externen Go-Module.** Nur die Go-Standardbibliothek und kleine interne Win32-Wrapper.
-- **Lokale Host-UI.** Die eingebettete Web-UI wird lokal ausgeliefert; der native Win32-Host startet einen installierten Chromium-Browser im Kioskmodus (externer Renderer, kein eingebettetes WebView2).
-- **Keine CDNs zur Laufzeit.** Alle UI-Assets, die Kartengeometrie und die GeoIP/ASN-CSV sind lokal.
-
-### Bedrohungsmodell & explizite Nicht-Ziele
-
-| Grenze | Status / Geltungsbereich |
-|---|---|
-| **Im Scope** | Dienst (`LocalSystem`), Loopback-API (`127.0.0.1:17831`), Operator-Broker, Center/Tray, Inno-Installer, MHX, Titan-Integritätssensor, Härtung und Feed-/Evidenzvalidierung. |
-| **Externe Blocker (Beta)** | Live-Registrierung des `AMSI`-Providers und `VgtShield.sys`-Kernel-Durchsetzung (`ELAM` / `PPL`) bleiben `USER_MODE_ONLY`, bis externe EV-/MVI-Codesignatur und WDK-Prüfung vorliegen. |
-| **Explizite Nicht-Ziele** | Kein Schutz gegen bereits kompromittierten Kernel/Firmware, einen böswilligen lokalen Administrator (`SYSTEM`-Kompromittierung) oder eine vollständige Upstream-Supply-Chain-Kompromittierung; in dieser Phase kein TPM-Measured-Boot-Attest und keine Minifilter-Ausführungsblockierung. |
-
----
-
-<a id="system-requirements"></a>
+Siehe [ARCHITECTURE.md](ARCHITECTURE.md), [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md) und [docs/TITAN.md](docs/TITAN.md). Loopback-API: `127.0.0.1:17831` · Guardian (default-off): `0.0.0.0:9846` · Null externe Go-Module · Externer Chromium-Kiosk-Browser (kein WebView2, keine Runtime-CDNs).
 
 ## Systemanforderungen
 
-- Windows 11 x64 (Build 22621 oder neuer empfohlen).
-- Lokale Administratorrechte für Installation und Richtlinienkonfiguration. Center und Tray laufen im unprivilegierten Benutzerkontext des Bedieners.
-- Windows PowerShell 5.1 x64.
-- Ein lokal installierter Chromium-Browser (Edge, Chrome oder Brave) für die Center-UI.
-- Optional: lokale GeoIP/ASN-CSV (`data/geoip.csv` plus `.sha256`) für die Karte; ohne sie meldet die Karte „nicht geladen“, und der Rest des Produkts funktioniert weiter.
-
-<a id="installation"></a>
+- Windows 11 x64 (getestet auf IoT Enterprise LTSC Build `26100.1742`; Build `22621+` empfohlen).
+- Lokale Admin-Rechte für Installation/Richtlinien; Center und Tray laufen unprivilegiert.
+- Windows PowerShell 5.1 x64 und ein lokal installierter Chromium-Browser (Edge, Chrome oder Brave).
+- Optional: lokale GeoIP/ASN-CSV (`data/geoip.csv` + `.sha256`).
 
 ## Installation
 
-1. Laden Sie `GeDefense-Setup-Inno-x64-v6.3.0.exe` von der [Releases-Seite](https://github.com/visiongaiatechnology/gedefensewin/releases) herunter.
-2. Messen und prüfen Sie das Artefakt:
+```powershell
+Get-FileHash -Algorithm SHA256 .\GeDefense-Setup-Inno-x64-v7.0.0.exe
+# Erwarteter SHA-256: 191ea72e49dd58f5c448dfc6e71dc6e0074c9f3c73dc4ab977c6581d0387e6eb
+Get-AuthenticodeSignature .\GeDefense-Setup-Inno-x64-v7.0.0.exe
+```
 
-   ```powershell
-   Get-FileHash -Algorithm SHA256 .\GeDefense-Setup-Inno-x64-v6.3.0.exe
-   Get-AuthenticodeSignature .\GeDefense-Setup-Inno-x64-v6.3.0.exe
-   ```
+Die Beta ist **selbstsigniert** (`1E7B1641FC2E8EB82735216829C13721E3B9D895`) — ohne installiertes VGT-Zertifikat ist `NotTrusted`/`UnknownError` erwartet. Als Admin installieren, Ersteinrichtungsassistent (`Enterprise Balanced`, `Isolation` oder `Gamer`) inkl. Operator-Passwort durchlaufen; L7-WAF, Guardian, Kinetic `ARMED` und AI-Leases bleiben bis zur expliziten Aktivierung aus / `OBSERVE_ONLY`.
 
-   Der Installer ist derzeit **selbstsigniert**. `Get-AuthenticodeSignature` meldet `Valid` nur auf Hosts, die dem VGT-Zertifikat bereits vertrauen; für alle anderen ist der erwartete Zustand `NotTrusted`/`UnknownError`. Der gemessene SHA-256 muss mit `SHA256SUMS.txt` und der `.sha256`-Sidecar-Datei des Releases übereinstimmen.
-3. Führen Sie den Installer als Administrator aus. Er installiert den Dienst, Center, Tray, Härtungs-/XDR-Assets und das Laufzeit-Datenstammverzeichnis für Nachweise/Titan.
-4. Starten Sie das Center. Center und Tray beziehen kurzlebige Bedienersitzungen über den Loopback-Broker; das langlebige Master-Token ist eine Break-Glass-Anmeldeinformation, die ausschließlich SYSTEM/Administratoren vorbehalten ist.
-5. Öffnen Sie das **Schutzcenter** und folgen Sie der Bereitschaftsanleitung. Der defensive Standard ist `OBSERVE_ONLY`; die scharfe Kinetic-Korrelation (`ARMED_TI_CORRELATION`) erfordert eine ausdrückliche Bestätigung durch den Bediener.
+## Supply Chain und Release-Integrität
 
-
-### Ersteinrichtung (First-Run-Assistent)
-
-Beim ersten Start des Centers nach Installation oder Update öffnet sich der
-**Ersteinrichtungsassistent**, solange die Einrichtung nicht serverseitig
-abgeschlossen wurde. Er führt in vier Schritten durch Einsatzgebiet,
-Empfehlung, Aktivierung und Verifikation:
-
-1. **Einsatzgebiet:** persönlicher PC, Unternehmen/Büro, Server/Hochrisiko oder
-   Entwickler/Build.
-2. **Empfehlung:** Das Profil **Enterprise Balanced** ist der Standard für
-   Privat und Büro; **Isolation** ergänzt deaktivierten USB-Speicher und RDP und
-   ist nur für passende Server-/Hochrisiko-Umgebungen gedacht. Die
-   Schutzstufen-Tabelle erklärt ausdrücklich, was `OBSERVE`, `BALANCED` und
-   `ISOLATION` bedeuten.
-3. **Aktivierung:** Härtungsprofil, Integritätsmonitor, Titan-Richtlinie und
-   MHX-Policy-Abgleich werden über die vorhandenen Operator-APIs angewendet.
-   Der Assistent zeigt Fehler und ablehnende Voraussetzungen an; er täuscht
-   keinen Erfolg vor.
-4. **Verifikation:** Erst wenn Defender, ASR (11/11 blockierend), Controlled
-   Folder Access, Firewall, Schutzrichtlinie und Integritätsmonitor tatsächlich
-   verifiziert sind, kann die Einrichtung abgeschlossen werden.
-
-Die Abschlussmarkierung wird serverseitig authentifiziert gespeichert. Ein
-Browserwechsel, ein anderer Rechner oder eine neue Sitzung setzt den Assistenten
-nicht zurück; eine neue Programmversion kann ihn erneut anfordern. Der
-Assistent ersetzt keine Operator-Berechtigung: Änderungen bleiben an die lokale
-Bedienersitzung und die serverseitige Bestätigungsphrase gebunden.
-
-### Wichtige Betriebshinweise
-
-1. **Lokale Souveränität:** Die Kontrollebene läuft ausschließlich auf Loopback; keine Cloud-Kontrollebene und keine stille Telemetrie an Dritte.
-2. **Defensiver Standard:** Kinetic Defense startet im Observe-only-Modus.
-3. **Windows-Überwachungsrichtlinie:** Die Telemetrie eingehender WFP-Blocks (Ereignis-ID 5157) erfordert, dass die Überwachungsrichtlinie der Windows Filtering Platform aktiviert ist.
-4. **Deinstallation:** exportiert zuerst relevante Nachweise und entfernt anschließend die verwalteten Schutzrichtlinien, soweit konfiguriert.
-
-### UI-Sprachen
-
-Die Center-UI ist in **Deutsch, Englisch, Russisch und vereinfachtem Chinesisch** verfügbar. Die Sprache wird automatisch anhand der System-/Browsersprache erkannt und kann jederzeit über den Sprachumschalter im Header geändert werden. Die Auswahl wird lokal gespeichert (Cookie, kein externer Dienst). Das README ist in denselben vier Sprachen verfügbar.
-
----
-
-<a id="local-sovereignty-and-privacy"></a>
+- **SHA-256-Sidecar:** prüft die **Integrität** (`191ea72e49dd58f5c448dfc6e71dc6e0074c9f3c73dc4ab977c6581d0387e6eb`, `17.883.384` Bytes).
+- **Authenticode (self-signed):** nur lokaler Signer `1E7B1641FC2E8EB82735216829C13721E3B9D895`, kein öffentliches CA-Vertrauen, kein RFC 3161, kein CRL/OCSP.
+- **PQC (`ML-DSA-87` / `SLH-DSA`):** **Authentizität** lokaler Checkpoints, Permits, Feed-Metadaten, Guardian-Pairing und Agent-Leases.
+- **SBOM & Provenance:** lokal über `tools/New-VgtSbom.ps1` und `tools/New-VgtProvenance.ps1` (unsigniert-lokal, keine Remote-Attestierung).
 
 ## Lokale Souveränität und Datenschutz
 
-- Keine externe Cloud-Kontrollebene.
-- Keine stille Telemetrie an Dritte.
-- Threat-Intel-Feeds werden von ihren dokumentierten Upstream-Quellen abgerufen; Feed-Inhalte werden nirgendwo sonst hingeschickt.
-- Die GeoIP-/ASN-Zuordnung erfolgt lokal auf CSV-Basis; IP-Adressen werden nicht an externe Geo-Dienste gesendet.
-- Nachweis- und Quarantänedaten verbleiben auf dem lokalen Host und sind durch ACLs geschützt; Nachweisexporte sind ausdrückliche Aktionen des Bedieners.
-
----
-
-<a id="verification-and-trust"></a>
-
-## Verifikation und Vertrauen
-
-- **Automatisierte Testsuite (`VERIFIED`):** `go test ./...` läuft über alle Windows-Go-Pakete fehlerfrei (`205` `*_test.go`-Dateien, `35.655` Zeilen, `1.137` `Test`-/`Benchmark`-/`Fuzz`-Funktionen).
-- **Release-Gates:** Go-Race-Suite (einschließlich `vgt_bundle`), Go Vet, `govulncheck -mode=binary` (0 erreichbare Schwachstellen), vier Windows-Builds, PowerShell-5.1-Parsing, Sicherheitsinvarianten des Frontends, Distributionshygiene, Installer-Sicherheit, Hygiene des Release-Kanals, Sidecar-Bindung und Offline-Publish-Verifikation.
-- **Saubere Trennung von Integrität, Authentizität und Provenienz:**
-  - **Integrität (`SHA-256`):** `SHA256SUMS.txt` und `.sha256`-Sidecars prüfen die Dateibytes gegen die veröffentlichten Hashwerte.
-  - **Authentizität (nur selbstsignierte Beta):** Der aktuelle Installer ist mit einer **lokalen selbstsignierten Identität** signiert (keine öffentliche CA, kein RFC-3161-Zeitstempel, keine Online-Widerrufsprüfung). **Es wird kein öffentliches Vertrauen beansprucht**, und das Projekt wurde **nicht extern auditiert**.
-  - **Build-Provenienz & SBOM:** CycloneDX-SBOM und bewusst **unsignierte lokale Provenienz** belegen Build-Eingaben, Hashes und Reproduzierbarkeit des Quellarchivs (keine Remote-Attestierung).
-- **CI:** `.github/workflows/security-gate.yml` führt das Release-Gate auf einem Windows-Runner aus, wenn das Repository mit einem Tag versehen ist und CI verfügbar ist.
-
----
-
-<a id="licenses-and-attribution"></a>
-
-## Lizenzen und Attribution
-
-### Softwarelizenz
-
-Quellcode und Dokumentation von GeDefense Windows stehen unter der **GNU Affero General Public License v3.0 only (AGPL-3.0-only)** — siehe [LICENSE](LICENSE). Namen, Logos und visuelle Markenassets sind durch [TRADEMARKS.md](TRADEMARKS.md) abgedeckt; Drittanbieterkomponenten sind unten sowie in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md), [LICENSE-MATRIX.md](LICENSE-MATRIX.md) und [DEPENDENCIES.md](DEPENDENCIES.md) aufgeführt.
-
-### Weltkartengeometrie — jsVectorMap (MIT)
-
-Die mitgelieferte lokale Weltkartengeometrie (`src/GeDefense/windows/internal/server/web/world-merc.js`, `world-merc.js`) stammt aus dem Open-Source-Projekt **jsVectorMap** und entspricht dessen Mercator-Weltkarte in Version **1.7.0**:
-
-- Projekt: [themustafaomar/jsvectormap](https://github.com/themustafaomar/jsvectormap)
-- Kartendatei: [world-merc.js 1.7.0](https://cdn.jsdelivr.net/npm/jsvectormap@1.7.0/dist/maps/world-merc.js)
-- Lizenz: [MIT License](https://github.com/themustafaomar/jsvectormap/blob/main/LICENSE) · Copyright © 2020 Mustafa Omar
-- Vollständiger Lizenztext: [LICENSES/jsVectorMap-LICENSE](LICENSES/jsVectorMap-LICENSE)
-
-Die lokale Datei ist als ES-Modul verpackt; die jsVectorMap-Laufzeitbibliothek selbst wird nicht verwendet.
-
-### GeoIP/ASN-Daten — iplocate und DB-IP (Attribution erforderlich)
-
-Die optionale lokale CSV (`data/geoip.csv`, im Installer-Payload enthalten, nicht im öffentlichen Git) führt öffentliche IP-zu-Land- und IP-zu-ASN-Daten zusammen. Bei Weitergabe und abgeleiteten Werken ist eine Attribution erforderlich:
-
-- **ASN-Daten:** [iplocate/ip-address-databases](https://github.com/iplocate/ip-address-databases) — öffentliche IP-zu-Land- und IP-zu-ASN-Datenbanken, lizenziert unter **CC BY-SA 4.0** ([Lizenz](https://creativecommons.org/licenses/by-sa/4.0/)). Ein konkretes Beispiel: Das Netz `1.0.4.0/22` ist mit ASN `38803` und der Organisation `Gtelecom Pty Ltd` aufgeführt, passend zur mitgelieferten CSV. Quellenangabe: © iplocate/ip-address-databases contributors, CC BY-SA 4.0.
-- **Geolokalisierungsdaten (vorherige/kombinierte Basis):** DB-IP Lite — [DB-IP](https://db-ip.com), **CC BY 4.0** ([Lizenz](https://creativecommons.org/licenses/by/4.0/)).
-- **Status:** Das genaue Upstream-Snapshot-Datum und die Vollständigkeit der mitgelieferten CSV sind nicht unabhängig bestätigt; die SHA-256-Sidecar-Datei wurde an den tatsächlichen Bytes korrigiert. Details: [GEOIP_LICENSE_AND_DEPLOYMENT.md](GEOIP_LICENSE_AND_DEPLOYMENT.md).
-- Die Daten begründen keine Durchsetzungsbefugnis; Land/ASN beschreiben den ungefähren Registrierungsursprung eines Netzwerks, nicht den physischen Standort einer Person.
-
-### Weiteres Drittmaterial
-
-- Go-Standardbibliothek und -Toolchain: Go-/BSD-Lizenz; fixierter Toolchain-Hash in [TOOLCHAINS.lock](TOOLCHAINS.lock), nicht weitergegeben.
-- Microsoft Windows, Defender, Firewall/WFP und App Control: Microsoft-Lizenz; nicht Teil des Repositories.
-- Threat-Intelligence-Feeds (Feodo Tracker, Spamhaus DROP, FireHOL, CINS, blocklist.de, Emerging Threats, IPsum, Tor-Exit-Nodes): Es gelten die Bedingungen der Anbieter; Snapshots werden nicht mitgeliefert. Siehe [docs/THREAT-INTELLIGENCE.md](docs/THREAT-INTELLIGENCE.md).
-- Windows PowerShell 5.1: Microsoft-Plattformkomponente, nicht weitergegeben.
-
----
+- Keine Cloud-Control-Plane, keine stille Telemetrie, GeoIP/ASN rein lokal.
+- Threat-Intel-Feeds werden direkt von den dokumentierten Quellen geladen; Evidenz und Quarantäne bleiben ACL-geschützt lokal. Betrieb & Deinstallation: [docs/OPERATIONS.md](docs/OPERATIONS.md).
 
 ## Aus dem Quellcode bauen
 
-Voraussetzungen: Windows 11 x64, Windows PowerShell 5.1 x64, Go **1.27.5** (siehe `TOOLCHAINS.lock`) und ein C-Compiler, der für den Go-Race-Detektor geeignet ist.
-
 ```powershell
-$env:GOTOOLCHAIN = 'go1.27.5'
-# 1) deterministic source archive + SOURCE-MANIFEST
-& .\build\Build-SourceRelease.ps1
-# 2) full release gate + signed payload/installer + SBOM/provenance/sidecar/SHA256SUMS
-& .\build\Build-GeDefenseStandalone.ps1
-# 3) offline publish verification (no Git/VCS required with the explicit override)
-& .\build\Publish-GitHubRelease.ps1 -VerifyOnly -AllowMissingVcs
+cd src\GeDefense\windows
+go test -race -count=1 ./...
+cd ..\..\..
+& .\build\Build-VgtPayload.ps1
+& .\build\Build-InnoInstaller.ps1
 ```
 
-Die Signaturidentität muss im Zertifikatspeicher des Build-Kontos bereitgestellt werden (privater Schlüssel, Code-Signing-EKU); `certificates/release-thumbprint.txt` referenziert sie ausschließlich über den Thumbprint. Private Schlüssel werden niemals eingecheckt. Siehe [docs/BUILDING.md](docs/BUILDING.md).
+Details: [docs/BUILDING.md](docs/BUILDING.md) · Go-Toolchain-Pin: [TOOLCHAINS.lock](TOOLCHAINS.lock).
 
----
+## Lizenzen und Zuordnung
 
-## Feedback und Mitwirkung
+- **Quellcode & Doku:** **`AGPL-3.0-only`** ([LICENSE](LICENSE)). Kommerzielle Nutzung ist unter Einhaltung der AGPL-3.0-Quellcodepflicht erlaubt.
+- **CLA v1.0:** [CONTRIBUTOR-LICENSE-AGREEMENT.md](CONTRIBUTOR-LICENSE-AGREEMENT.md) — Contributors **behalten ihr Urheberrecht** und gewähren eine Lizenz (inkl. Dual-Licensing), **keine** Voll-Rechteübertragung.
+- **Marken & Drittkomponenten:** [TRADEMARKS.md](TRADEMARKS.md) · `jsVectorMap 1.7.0` (MIT, [LICENSES/jsVectorMap-LICENSE](LICENSES/jsVectorMap-LICENSE)) · DB-IP Lite (`CC BY 4.0`) & `iplocate/ip-address-databases` (`CC BY-SA 4.0`, [GEOIP_LICENSE_AND_DEPLOYMENT.md](GEOIP_LICENSE_AND_DEPLOYMENT.md)) · [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) · [LICENSE-MATRIX.md](LICENSE-MATRIX.md).
 
-- Fehlerberichte, Meldungen zu Falschmeldungen und Funktionswünsche: [GitHub Issues](https://github.com/visiongaiatechnology/gedefensewin/issues).
-- Sicherheitsmeldungen: Bitte folgen Sie [SECURITY.md](SECURITY.md) — veröffentlichen Sie keine ausnutzbaren Details, bevor eine Korrektur verfügbar ist.
-- Beiträge: Siehe [CONTRIBUTING.md](CONTRIBUTING.md) und [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Es gilt ein [Contributor License Agreement](CONTRIBUTOR-LICENSE-AGREEMENT.md) (Mitwirkende behalten das Urheberrecht und gewähren VGT ein dauerhaftes, unwiderrufliches, unterlizenzierbares Nutzungsrecht inkl. Dual-/kommerzieller Lizenzierung neben `AGPL-3.0-only`).
+## Feedback & Sicherheit
 
-**Vielen Dank, dass Sie die GeDefense Titan Beta testen.** Reproduzierbares Feedback — einschließlich ehrlicher Fehlerberichte — macht das nächste Release besser.
+[GitHub Issues](https://github.com/visiongaiatechnology/gedefensewin/issues) · [SECURITY.md](SECURITY.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SUPPORT.md](SUPPORT.md)

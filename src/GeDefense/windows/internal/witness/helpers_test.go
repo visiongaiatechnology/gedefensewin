@@ -9,7 +9,8 @@ package witness
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
@@ -17,6 +18,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/visiongaiatechnology/gedefense/windows/internal/pqc"
 	"math/big"
 	"net/http"
 	"path/filepath"
@@ -48,9 +50,9 @@ func testDigest(seed string) string {
 }
 
 // newTestKeyProvider returns a static provider plus its Ed25519 private key.
-func newTestKeyProvider(t *testing.T) (KeyProvider, ed25519.PrivateKey) {
+func newTestKeyProvider(t *testing.T) (KeyProvider, *pqc.PrivateKey) {
 	t.Helper()
-	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	privateKey, publicKey, err := pqc.GenerateKey()
 	if err != nil {
 		t.Fatalf("generate Ed25519 key: %v", err)
 	}
@@ -62,7 +64,7 @@ func newTestKeyProvider(t *testing.T) (KeyProvider, ed25519.PrivateKey) {
 	if err != nil {
 		t.Fatalf("new static key provider: %v", err)
 	}
-	if len(publicKey) != ed25519.PublicKeySize {
+	if len(publicKey.Encode()) != pqc.MLDSA87PublicKeySize {
 		t.Fatal("generated public key has an unexpected size")
 	}
 	return provider, privateKey
@@ -70,7 +72,7 @@ func newTestKeyProvider(t *testing.T) (KeyProvider, ed25519.PrivateKey) {
 
 // testSettingsWith returns validated enabled settings pinned to publicKey and a
 // fresh outbox path in the test temp directory.
-func testSettingsWith(t *testing.T, publicKey ed25519.PublicKey) Settings {
+func testSettingsWith(t *testing.T, publicKey *pqc.PublicKey) Settings {
 	t.Helper()
 	settings, err := NewSettings(Settings{
 		Enabled:          true,
@@ -94,7 +96,7 @@ func testSettingsWith(t *testing.T, publicKey ed25519.PublicKey) Settings {
 func testEngineSettings(t *testing.T) (Settings, KeyProvider) {
 	t.Helper()
 	provider, _ := newTestKeyProvider(t)
-	return testSettingsWith(t, provider.Ed25519PublicKey()), provider
+	return testSettingsWith(t, provider.SigningPublicKey()), provider
 }
 
 // testCheckpointBody is a valid unsigned checkpoint body.
@@ -162,7 +164,7 @@ func encodeJSON(t *testing.T, value any) []byte {
 // testCertificate returns a self-signed certificate and its TLS connection state.
 func testCertificate(t *testing.T) (*x509.Certificate, *tls.ConnectionState) {
 	t.Helper()
-	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatalf("generate certificate key: %v", err)
 	}
@@ -171,7 +173,7 @@ func testCertificate(t *testing.T) (*x509.Certificate, *tls.ConnectionState) {
 		NotBefore:    time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
 		NotAfter:     time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC),
 	}
-	raw, err := x509.CreateCertificate(rand.Reader, template, template, privateKey.Public(), privateKey)
+	raw, err := x509.CreateCertificate(rand.Reader, template, template, &privateKey.PublicKey, privateKey)
 	if err != nil {
 		t.Fatalf("create certificate: %v", err)
 	}
@@ -215,7 +217,7 @@ func receiptEnvelope(t *testing.T, receipt Receipt) []byte {
 }
 
 // signedTestReceipt signs a receipt for the checkpoint with seq.
-func signedTestReceipt(t *testing.T, privateKey ed25519.PrivateKey, checkpoint Checkpoint, seq uint64) Receipt {
+func signedTestReceipt(t *testing.T, privateKey *pqc.PrivateKey, checkpoint Checkpoint, seq uint64) Receipt {
 	t.Helper()
 	receipt, err := SignReceipt(Receipt{
 		Schema:           ReceiptSchema,
@@ -238,7 +240,7 @@ type fakeTransport struct {
 	errs     []error
 	calls    int
 	closed   bool
-	signKey  ed25519.PrivateKey
+	signKey  *pqc.PrivateKey
 }
 
 func (transport *fakeTransport) Push(_ context.Context, checkpoint Checkpoint) (Receipt, error) {

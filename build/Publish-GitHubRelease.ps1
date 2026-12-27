@@ -33,7 +33,7 @@ Import-Module -Name (Join-Path $PSScriptRoot 'PublishVerification.psm1') -Force
 Import-Module -Name (Join-Path $projectRoot 'tools\VgtSupplyChain.psm1') -Force
 
 if ([string]::IsNullOrWhiteSpace($Version)) { $Version = Read-VgtVersion -ProjectRoot $projectRoot }
-if ($Version -notmatch '^[56]\.[0-9]+\.[0-9]+(-beta\.[1-9][0-9]*)?$') { throw [IO.InvalidDataException]::new('Release version is invalid.') }
+if ($Version -notmatch '^[567]\.[0-9]+\.[0-9]+(-beta\.[1-9][0-9]*)?$') { throw [IO.InvalidDataException]::new('Release version is invalid.') }
 $tag = 'v' + $Version
 if ([string]::IsNullOrWhiteSpace($ReleaseDirectory)) { $ReleaseDirectory = Join-Path $projectRoot 'release' }
 $ReleaseDirectory = [IO.Path]::GetFullPath($ReleaseDirectory)

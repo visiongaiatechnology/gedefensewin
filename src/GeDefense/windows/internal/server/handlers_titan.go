@@ -160,6 +160,39 @@ func (s *Server) titanReview(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, http.StatusOK, map[string]any{"entry": entry})
 }
 
+func (s *Server) titanPurgeQuarantine(w http.ResponseWriter, r *http.Request) {
+	if !s.titanAvailable(w) {
+		return
+	}
+	purger, ok := s.titan.(interface {
+		PurgeQuarantine(int, bool, string) (int, int64, error)
+	})
+	if !ok {
+		s.writeError(w, http.StatusServiceUnavailable, "titan quarantine purge unavailable")
+		return
+	}
+	var input struct {
+		OlderThanDays int    `json:"olderThanDays"`
+		OnlyTemp      bool   `json:"onlyTemp"`
+		Reason        string `json:"reason"`
+		Confirmation  string `json:"confirmation"`
+	}
+	if err := decodeJSON(w, r, &input); err != nil || validateReason(input.Reason) != nil ||
+		input.OlderThanDays < 0 || input.OlderThanDays > 3650 {
+		s.writeError(w, http.StatusBadRequest, "invalid request")
+		return
+	}
+	purged, reclaimed, err := purger.PurgeQuarantine(input.OlderThanDays, input.OnlyTemp, input.Reason)
+	if err != nil {
+		s.writeError(w, http.StatusConflict, "titan purge rejected")
+		return
+	}
+	if s.ledger != nil && purged > 0 {
+		_ = s.ledger.Append("titan.quarantine.purge", "bulk", strings.TrimSpace(input.Reason))
+	}
+	s.writeJSON(w, http.StatusOK, map[string]any{"purged": purged, "bytesReclaimed": reclaimed})
+}
+
 func (s *Server) titanPolicy(w http.ResponseWriter, _ *http.Request) {
 	if !s.titanAvailable(w) {
 		return

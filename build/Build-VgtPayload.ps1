@@ -102,6 +102,28 @@ try {
     if ($LASTEXITCODE -ne 0) { throw [InvalidOperationException]::new('GeDefense Tray build failed.') }
 } finally { Pop-Location }
 
+# Build and stage the zero-dependency Rust in-process AMSI provider DLL. It is
+# signed below with the free self-signed VGT release certificate so
+# Install-GeDefense.ps1 registers it immediately (no paid CA required; custom
+# WDAC/AppLocker policies can allow the VGT release signer thumbprint).
+$amsiSourceRoot = Join-Path $projectRoot 'src\GeDefense\amsi-provider'
+$cargoExe = (Get-Command cargo.exe -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source)
+if (-not $cargoExe) {
+    $cargoCandidate = Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe'
+    if (Test-Path -LiteralPath $cargoCandidate -PathType Leaf) { $cargoExe = $cargoCandidate }
+}
+if (-not $cargoExe) { throw [IO.FileNotFoundException]::new('Rust cargo.exe is required to build VgtAmsiProvider.dll.') }
+Push-Location $amsiSourceRoot
+try {
+    & $cargoExe test --release --offline
+    if ($LASTEXITCODE -ne 0) { throw [InvalidOperationException]::new('VGT AMSI provider tests failed.') }
+    & $cargoExe build --release --offline
+    if ($LASTEXITCODE -ne 0) { throw [InvalidOperationException]::new('VGT AMSI provider build failed.') }
+} finally { Pop-Location }
+$amsiBuiltDll = Join-Path $amsiSourceRoot 'target\release\vgt_amsi_provider.dll'
+if (-not (Test-Path -LiteralPath $amsiBuiltDll -PathType Leaf)) { throw [IO.FileNotFoundException]::new("Built AMSI provider DLL is missing: $amsiBuiltDll") }
+Copy-Item -LiteralPath $amsiBuiltDll -Destination (Join-Path $payloadRoot 'bin\VgtAmsiProvider.dll') -Force
+
 Copy-VgtTree -Source (Join-Path $projectRoot 'engine') -Destination (Join-Path $payloadRoot 'engine')
 Copy-VgtTree -Source (Join-Path $projectRoot 'audit') -Destination (Join-Path $payloadRoot 'audit')
 Copy-VgtTree -Source (Join-Path $projectRoot 'xdr') -Destination (Join-Path $payloadRoot 'xdr')
@@ -127,7 +149,7 @@ foreach ($requiredInstallerFile in @('Install-GeDefense.ps1','Uninstall-GeDefens
 Copy-Item -LiteralPath $publicCertificate -Destination (Join-Path $payloadRoot 'vgt-release.cer') -Force
 Copy-Item -LiteralPath (Join-Path $projectRoot 'VERSION') -Destination (Join-Path $payloadRoot 'VERSION') -Force
 
-$signable = @(Get-ChildItem -LiteralPath $payloadRoot -Recurse -File | Where-Object { $_.Extension -in '.ps1','.psm1','.exe' })
+$signable = @(Get-ChildItem -LiteralPath $payloadRoot -Recurse -File | Where-Object { $_.Extension -in '.ps1','.psm1','.exe','.dll' })
 foreach ($file in $signable) {
     if ($file.Extension -in '.ps1','.psm1') {
         # PowerShell's signing cmdlet can drop the last code line when a script
@@ -150,6 +172,14 @@ foreach ($file in $signable) {
         $null = [Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$parseErrors)
         if ($parseErrors.Count -gt 0) { throw [IO.InvalidDataException]::new(("Signed payload script is not parseable: {0} ({1})" -f $file.FullName, $parseErrors[0].Message)) }
     }
+}
+
+# Pin the final signed VgtAmsiProvider.dll bytes via a sidecar SHA-256 file so
+# the Go service verifies integrity on startup (amsi.provider.integrity).
+$amsiPayloadDll = Join-Path $payloadRoot 'bin\VgtAmsiProvider.dll'
+if (Test-Path -LiteralPath $amsiPayloadDll -PathType Leaf) {
+    $amsiHash = (Get-FileHash -LiteralPath $amsiPayloadDll -Algorithm SHA256).Hash.ToLowerInvariant()
+    [IO.File]::WriteAllText(($amsiPayloadDll + '.sha256'), ("{0}  VgtAmsiProvider.dll`n" -f $amsiHash), [Text.UTF8Encoding]::new($false))
 }
 
 $manifest = foreach ($file in Get-ChildItem -LiteralPath $payloadRoot -Recurse -File | Sort-Object FullName) {

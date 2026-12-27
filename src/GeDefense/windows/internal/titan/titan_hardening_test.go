@@ -2,7 +2,6 @@
 package titan
 
 import (
-	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -11,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/visiongaiatechnology/gedefense/windows/internal/pqc"
 )
 
 func withJournalTestTuning(t *testing.T, rotateBytes, checkpointStoreBytes int64) {
@@ -41,7 +42,11 @@ func TestJournalCheckpointStoreLoadsBeyondLegacyLimit(t *testing.T) {
 			Sequence: uint64(index), LastHash: strings.Repeat("a", 64), CreatedUTC: time.Now().UTC(),
 			BootID: journal.bootID, PublicKeySHA256: journal.publicSHA256,
 		}
-		checkpoint.Signature = hex.EncodeToString(ed25519.Sign(journal.privateKey, checkpointMessage(checkpoint)))
+		sig, sigErr := pqc.Sign(journal.privateKey, "VGT-TITAN-CHECKPOINT-V1\n", checkpointMessage(checkpoint))
+		if sigErr != nil {
+			t.Fatal(sigErr)
+		}
+		checkpoint.Signature = hex.EncodeToString(sig)
 		line, marshalErr := json.Marshal(checkpoint)
 		if marshalErr != nil {
 			t.Fatal(marshalErr)

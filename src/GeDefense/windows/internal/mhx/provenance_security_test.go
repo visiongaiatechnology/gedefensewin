@@ -121,4 +121,22 @@ func TestFairScoreForEventAddsProvenanceFactors(t *testing.T) {
 	if result.Score != 0 || result.StrikeEvent {
 		t.Fatalf("clean whitelisted event must stay clean, got %+v", result)
 	}
+
+	muiHost := ProcessEvent{
+		Image:             "svchost.exe",
+		ImagePath:         `C:\Windows\System32\svchost.exe`,
+		SignerStatus:      "Valid",
+		OriginalImageName: "svchost.exe.mui",
+	}
+	result = CalculateFairScoreForEvent(muiHost, true, "Shared Service Host", false, "", false, false, false, false)
+	if result.Score != 0 || result.Level != "CLEAN" {
+		t.Fatalf("localized Windows MUI resource suffix must not trigger rename warning, got %+v", result)
+	}
+
+	spoofMui := muiHost
+	spoofMui.OriginalImageName = "evil.exe.mui"
+	result = CalculateFairScoreForEvent(spoofMui, true, "Shared Service Host", false, "", false, false, false, false)
+	if result.Score < 40 || result.Level != "WARNING" {
+		t.Fatalf("mismatched OriginalFilename with .mui suffix must still trigger rename warning, got %+v", result)
+	}
 }

@@ -5,6 +5,7 @@ package winapi
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -34,7 +35,7 @@ var (
 	procFwpmFreeMemory0          = fwpuclnt.NewProc("FwpmFreeMemory0")
 )
 
-// WFPEngine manages dynamic WFP filters inside the GeDefense sublayer.
+// WFPEngine manages dynamic WFP filters inside a dedicated GeDefense sublayer.
 type WFPEngine struct {
 	mu           sync.Mutex
 	handle       uintptr
@@ -42,11 +43,36 @@ type WFPEngine struct {
 	installedIDs []uint64
 	lastError    string
 	plannedCount int
+	sublayerKey  syscall.GUID
+	sublayerName string
+	sublayerDesc string
+	sublayerWt   uint16
 }
 
-// NewWFPEngine creates a WFP manager. No kernel engine handle is opened until SyncPolicy.
+// NewWFPEngine creates a WFP manager using the default StyX egress sublayer.
+// No kernel engine handle is opened until SyncPolicy.
 func NewWFPEngine() *WFPEngine {
-	return &WFPEngine{}
+	return &WFPEngine{
+		sublayerKey:  guidGeDefenseWFPSublayer,
+		sublayerName: "GeDefense V6 Sovereign Sublayer",
+		sublayerDesc: "Dynamic egress metadata and DNS enforcement sublayer",
+		sublayerWt:   0x7FFF,
+	}
+}
+
+// NewWFPEngineWithSublayer creates a WFP manager with its own dedicated dynamic
+// sublayer so independent engines (e.g. StyX egress vs. Kinetic inbound) never
+// violate Windows WFP dynamic-session ownership boundaries.
+func NewWFPEngineWithSublayer(sublayerKey syscall.GUID, name, description string, weight uint16) *WFPEngine {
+	if weight == 0 {
+		weight = 0x7FFE
+	}
+	return &WFPEngine{
+		sublayerKey:  sublayerKey,
+		sublayerName: name,
+		sublayerDesc: description,
+		sublayerWt:   weight,
+	}
 }
 
 // Status reports the honest WFP state without mutating anything.
@@ -171,6 +197,23 @@ func BuildWFPPlan(cfg WFPConfig) ([]WFPRuleSpec, error) {
 			LayerGUID: layer,
 			Action:    fwpActionBlock,
 			Weight:    10,
+			Prefix:    p,
+		})
+	}
+
+	for _, p := range cfg.InboundBlockPrefixes {
+		if !p.IsValid() {
+			return nil, errors.New("winapi wfp: invalid inbound block prefix")
+		}
+		layer := FWPMLayerALEAuthRecvAcceptV4
+		if p.Addr().Is6() {
+			layer = FWPMLayerALEAuthRecvAcceptV6
+		}
+		rules = append(rules, WFPRuleSpec{
+			Name:      "GeDefense-Kinetic-InboundBlock-" + p.String(),
+			LayerGUID: layer,
+			Action:    fwpActionBlock,
+			Weight:    15,
 			Prefix:    p,
 		})
 	}
@@ -308,21 +351,41 @@ func (e *WFPEngine) ensureOpenLocked() error {
 	return nil
 }
 
+func (e *WFPEngine) resolvedSublayer() (syscall.GUID, string, string, uint16) {
+	if e.sublayerKey == (syscall.GUID{}) {
+		return guidGeDefenseWFPSublayer, "GeDefense V6 Sovereign Sublayer", "Dynamic egress metadata and DNS enforcement sublayer", 0x7FFF
+	}
+	name := e.sublayerName
+	if name == "" {
+		name = "GeDefense Dynamic Sublayer"
+	}
+	desc := e.sublayerDesc
+	if desc == "" {
+		desc = "GeDefense Dynamic WFP Sublayer"
+	}
+	wt := e.sublayerWt
+	if wt == 0 {
+		wt = 0x7FFE
+	}
+	return e.sublayerKey, name, desc, wt
+}
+
 func (e *WFPEngine) ensureSublayerLocked() error {
+	key, name, desc, weight := e.resolvedSublayer()
 	var existing uintptr
-	rGet, _, _ := procFwpmSubLayerGetByKey0.Call(e.handle, uintptr(unsafe.Pointer(&guidGeDefenseWFPSublayer)), uintptr(unsafe.Pointer(&existing)))
+	rGet, _, _ := procFwpmSubLayerGetByKey0.Call(e.handle, uintptr(unsafe.Pointer(&key)), uintptr(unsafe.Pointer(&existing)))
 	if rGet == 0 {
 		if existing != 0 {
 			_, _, _ = procFwpmFreeMemory0.Call(uintptr(unsafe.Pointer(&existing)))
 		}
 		return nil
 	}
-	namePtr, _ := utf16Ptr("GeDefense V6 Sovereign Sublayer")
-	descPtr, _ := utf16Ptr("Dynamic egress metadata and DNS enforcement sublayer")
+	namePtr, _ := utf16Ptr(name)
+	descPtr, _ := utf16Ptr(desc)
 	sublayer := fwpmSublayer0{
-		SubLayerKey: guidGeDefenseWFPSublayer,
+		SubLayerKey: key,
 		DisplayData: fwpmDisplayData0{Name: namePtr, Description: descPtr},
-		Weight:      0x7FFF,
+		Weight:      weight,
 	}
 	rAdd, _, _ := procFwpmSubLayerAdd0.Call(e.handle, uintptr(unsafe.Pointer(&sublayer)), 0)
 	runtime.KeepAlive(sublayer)
@@ -409,17 +472,21 @@ func (e *WFPEngine) addAndVerifyRuleLocked(rule WFPRuleSpec, seed uint32) (uint6
 		})
 	}
 
+	keyDigest := sha256.Sum256([]byte(fmt.Sprintf("%08x-%04x-%04x-%x|%s|%d", rule.LayerGUID.Data1, rule.LayerGUID.Data2, rule.LayerGUID.Data3, rule.LayerGUID.Data4, rule.Name, seed)))
+	keyDigest[6] = (keyDigest[6] & 0x0f) | 0x40
+	keyDigest[8] = (keyDigest[8] & 0x3f) | 0x80
 	filterKey := syscall.GUID{
-		Data1: 0x9b2f7c15,
-		Data2: uint16(seed),
-		Data3: 0x4d89,
-		Data4: [8]byte{0x91, 0x0b, 0x56, 0x47, 0x45, 0x36, 0x10, byte(seed)},
+		Data1: binary.BigEndian.Uint32(keyDigest[0:4]),
+		Data2: binary.BigEndian.Uint16(keyDigest[4:6]),
+		Data3: binary.BigEndian.Uint16(keyDigest[6:8]),
 	}
+	copy(filterKey.Data4[:], keyDigest[8:16])
+	sublayerKey, _, _, _ := e.resolvedSublayer()
 	filter := fwpmFilter0{
 		FilterKey:   filterKey,
 		DisplayData: fwpmDisplayData0{Name: namePtr},
 		LayerKey:    rule.LayerGUID,
-		SubLayerKey: guidGeDefenseWFPSublayer,
+		SubLayerKey: sublayerKey,
 		Weight:      fwpValue0{Type: fwpUInt8, Value: uint64(rule.Weight)},
 		Action:      fwpmAction0{Type: rule.Action},
 	}

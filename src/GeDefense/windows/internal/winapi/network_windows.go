@@ -20,6 +20,7 @@ const (
 	afInet                      uint32        = 2
 	afInet6                     uint32        = 23
 	tcpTableOwnerPIDConnections uint32        = 4
+	tcpTableOwnerPIDAll         uint32        = 5
 	errorInsufficientBuffer     syscall.Errno = 122
 	maxTCPTableBytes                          = 16 << 20
 	maxTCPRows                                = 131072
@@ -35,11 +36,22 @@ type TCPConnection struct {
 }
 
 func TCPConnections() ([]TCPConnection, error) {
-	ipv4, err := tcpTable(false)
+	return tcpConnectionsByClass(tcpTableOwnerPIDConnections)
+}
+
+// TCPTableAll returns all TCP endpoints owned by PIDs including LISTEN rows
+// (TCP_TABLE_OWNER_PID_ALL). Callers such as StyX need LISTEN sockets to
+// classify accepted inbound server connections without cross-process guessing.
+func TCPTableAll() ([]TCPConnection, error) {
+	return tcpConnectionsByClass(tcpTableOwnerPIDAll)
+}
+
+func tcpConnectionsByClass(tableClass uint32) ([]TCPConnection, error) {
+	ipv4, err := tcpTable(false, tableClass)
 	if err != nil {
 		return nil, err
 	}
-	ipv6, err := tcpTable(true)
+	ipv6, err := tcpTable(true, tableClass)
 	if err != nil {
 		return nil, err
 	}
@@ -49,7 +61,7 @@ func TCPConnections() ([]TCPConnection, error) {
 	return append(ipv4, ipv6...), nil
 }
 
-func tcpTable(ipv6 bool) ([]TCPConnection, error) {
+func tcpTable(ipv6 bool, tableClass uint32) ([]TCPConnection, error) {
 	family := afInet
 	rowSize := 24
 	if ipv6 {
@@ -57,7 +69,7 @@ func tcpTable(ipv6 bool) ([]TCPConnection, error) {
 		rowSize = 56
 	}
 	var size uint32
-	_, _, firstErr := procGetExtendedTcpTable.Call(0, uintptr(unsafe.Pointer(&size)), 0, uintptr(family), uintptr(tcpTableOwnerPIDConnections), 0)
+	_, _, firstErr := procGetExtendedTcpTable.Call(0, uintptr(unsafe.Pointer(&size)), 0, uintptr(family), uintptr(tableClass), 0)
 	if size == 0 || int(size) > maxTCPTableBytes {
 		if errnoResult(firstErr) != nil && !errors.Is(firstErr, errorInsufficientBuffer) {
 			return nil, firstErr
@@ -65,7 +77,7 @@ func tcpTable(ipv6 bool) ([]TCPConnection, error) {
 		return []TCPConnection{}, nil
 	}
 	buffer := make([]byte, size)
-	result, _, callErr := procGetExtendedTcpTable.Call(uintptr(unsafe.Pointer(&buffer[0])), uintptr(unsafe.Pointer(&size)), 0, uintptr(family), uintptr(tcpTableOwnerPIDConnections), 0)
+	result, _, callErr := procGetExtendedTcpTable.Call(uintptr(unsafe.Pointer(&buffer[0])), uintptr(unsafe.Pointer(&size)), 0, uintptr(family), uintptr(tableClass), 0)
 	if result != 0 {
 		if err := errnoResult(callErr); err != nil {
 			return nil, err

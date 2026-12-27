@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	platformatomic "github.com/visiongaiatechnology/gedefense/windows/internal/platform/atomic"
 	"io"
 	"os"
 	"path/filepath"
@@ -318,7 +319,7 @@ func effectiveBlockingCoverage(snapshots map[string]sourceSnapshot, overrides ma
 			continue
 		}
 		total++
-		if snapshot, exists := snapshots[source.Key]; exists && len(snapshot.Indicators) > 0 {
+		if snapshot, exists := snapshots[source.Key]; exists && (len(snapshot.Indicators) > 0 || snapshot.indicatorCount > 0) {
 			ready++
 		}
 	}
@@ -479,14 +480,15 @@ func (m *Manager) SetFeedActions(changes []FeedActionChange, reasonSHA256 string
 
 	authorityAvailable := m.authorityEnforcementAvailable()
 	protectedPolicy, protectedPrefixes := m.protectedSnapshot()
-	index := buildIndex(applyEffectiveActionsToSnapshots(m.snapshots, nextOverrides, authorityAvailable))
+	recompiledSnapshots := m.loadSnapshotsForRecompile()
+	index := buildIndex(applyEffectiveActionsToSnapshots(recompiledSnapshots, nextOverrides, authorityAvailable))
 	if err := index.compileEnforcement(protectedPrefixes); err != nil {
 		return FeedPolicySnapshot{}, err
 	}
 	if index.blocking > maximumEnforcementIndicators {
 		return FeedPolicySnapshot{}, errors.New("blocking threat intelligence boundary exceeded")
 	}
-	blockingTotal, blockingReady := effectiveBlockingCoverage(m.snapshots, nextOverrides, authorityAvailable)
+	blockingTotal, blockingReady := effectiveBlockingCoverage(recompiledSnapshots, nextOverrides, authorityAvailable)
 	if authorityAvailable && index.indicators > 0 {
 		if index.blocking == 0 {
 			return FeedPolicySnapshot{}, errors.New("feed policy would remove all blocking enforcement indicators")
@@ -508,12 +510,12 @@ func (m *Manager) SetFeedActions(changes []FeedActionChange, reasonSHA256 string
 	if previousFileErr != nil && !errors.Is(previousFileErr, os.ErrNotExist) {
 		previousFileExisted = false
 	}
-	if err := atomicWrite(feedPolicyPath(m.root), nextPayload); err != nil {
+	if err := platformatomic.WriteFile(feedPolicyPath(m.root), ".vgt-ti-*.tmp", nextPayload); err != nil {
 		return FeedPolicySnapshot{}, fmt.Errorf("feed policy persistence: %w", err)
 	}
 	rollbackStore := func() {
 		if previousFileExisted {
-			_ = atomicWrite(feedPolicyPath(m.root), previousFile)
+			_ = platformatomic.WriteFile(feedPolicyPath(m.root), ".vgt-ti-*.tmp", previousFile)
 			return
 		}
 		_ = os.Remove(feedPolicyPath(m.root))

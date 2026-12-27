@@ -313,7 +313,7 @@ func (e *StyxBeaconEngine) observeLocked(sample StyxFlowSample, now time.Time) (
 		e.dropped++
 		return StyxIncident{}, false
 	}
-	aggregate, ok := e.flows.acquire(key, now)
+	aggregate, ok := e.flows.Acquire(key, now)
 	if !ok {
 		// Per-identity cardinality pressure: drop the new flow, never the old
 		// evidence, and report it instead of silently widening the table.
@@ -328,6 +328,9 @@ func (e *StyxBeaconEngine) observeLocked(sample StyxFlowSample, now time.Time) (
 	}
 	if aggregate.LocalPort == 0 && sample.LocalPort != 0 {
 		aggregate.LocalPort = sample.LocalPort
+	}
+	if sample.Inbound {
+		aggregate.Inbound = true
 	}
 	activity := sample.TxObservationAvailable && (sample.TxBytes > 0 || (sample.RxObservationAvailable && sample.RxBytes > 0))
 	observedAt := sample.Timestamp
@@ -364,7 +367,8 @@ func (e *StyxBeaconEngine) evaluateLocked(aggregate *FlowAggregate, now time.Tim
 	bestScore := 0
 	canaryCorrelated := false
 
-	if aggregate.Samples >= int64(thresholds.PeriodicityMinSamples) &&
+	if !aggregate.Inbound &&
+		aggregate.Samples >= int64(thresholds.PeriodicityMinSamples) &&
 		aggregate.TxObservationAvailable && aggregate.TxBytes >= thresholds.PeriodicityMinTxBytes &&
 		aggregate.IntervalCV() <= thresholds.PeriodicityMaxCV &&
 		aggregate.IntervalMean() >= thresholds.PeriodicityMinIntervalSeconds &&
@@ -408,7 +412,9 @@ func (e *StyxBeaconEngine) evaluateLocked(aggregate *FlowAggregate, now time.Tim
 
 	// Signal 3 is dead in Phase 1 (no DNS attribution). It may only fire when the
 	// source truly proves DNS observation and the destination is not a resolver.
-	if e.dnsObservation && !aggregate.DNSSeen && !e.resolverMatchesLocked(aggregate.Key.RemoteIP) &&
+	// Accepted inbound server connections never initiated an outbound DNS lookup.
+	if !aggregate.Inbound &&
+		e.dnsObservation && !aggregate.DNSSeen && !e.resolverMatchesLocked(aggregate.Key.RemoteIP) &&
 		aggregate.TxBytes >= thresholds.DirectIPMinTxBytes {
 		signals = append(signals, StyxBeaconEventDirectIP)
 		rules = append(rules, StyxBeaconRuleDirectIP)
@@ -427,10 +433,10 @@ func (e *StyxBeaconEngine) evaluateLocked(aggregate *FlowAggregate, now time.Tim
 		score, decision = 250, StyxDecisionContain
 	}
 	aggregate.LastScore = score
-	aggregate.lastRules = rules
-	aggregate.lastEvent = eventType
-	aggregate.lastCategory = category
-	aggregate.lastDecision = decision
+	aggregate.LastRules = rules
+	aggregate.LastEvent = eventType
+	aggregate.LastCategory = category
+	aggregate.LastDecision = decision
 	if e.degraded {
 		e.suppressed++
 		return StyxIncident{}, false
@@ -520,7 +526,7 @@ func (e *StyxBeaconEngine) Prune(now time.Time) {
 }
 
 func (e *StyxBeaconEngine) pruneLocked(now time.Time) {
-	e.flows.prune(now)
+	e.flows.Prune(now)
 	for fingerprint, until := range e.dedupe {
 		if !now.Before(until) {
 			delete(e.dedupe, fingerprint)

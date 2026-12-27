@@ -3,7 +3,6 @@ package evidence
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -13,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/visiongaiatechnology/gedefense/windows/internal/pqc"
 )
 
 // DP-FIND-012: external evidence witness.
@@ -41,7 +42,7 @@ import (
 const (
 	witnessSchemaVersion = 1
 	witnessPathEnvVar    = "VGT_EVIDENCE_WITNESS"
-	maxWitnessFileBytes  = 8 << 10
+	maxWitnessFileBytes  = 32 << 10
 	maxWitnessPathBytes  = 4096
 )
 
@@ -173,7 +174,12 @@ func (l *Ledger) updateWitnessLocked() {
 		WrittenUTC:      time.Now().UTC(),
 		PublicKeySHA256: l.signingPublicSHA256,
 	}
-	tip.Signature = hex.EncodeToString(ed25519.Sign(l.signingKey, witnessMessage(tip)))
+	sig, err := pqc.Sign(l.signingKey, "VGT-EVIDENCE-WITNESS-V1\n", witnessMessage(tip))
+	if err != nil {
+		l.failWitnessWriteLocked(err)
+		return
+	}
+	tip.Signature = hex.EncodeToString(sig)
 	raw, err := json.Marshal(tip)
 	if err != nil {
 		l.failWitnessWriteLocked(err)
@@ -263,11 +269,10 @@ func (l *Ledger) verifyWitnessLocked() error {
 		return errors.New("evidence witness was signed by a different evidence key")
 	}
 	signature, err := hex.DecodeString(tip.Signature)
-	if err != nil || len(signature) != ed25519.SignatureSize {
+	if err != nil || len(signature) != pqc.MLDSA87SignatureSize {
 		return errors.New("evidence witness signature encoding rejected")
 	}
-	publicKey := l.signingKey.Public().(ed25519.PublicKey)
-	if !ed25519.Verify(publicKey, witnessMessage(tip), signature) {
+	if pqc.Verify(l.signingPubKey, "VGT-EVIDENCE-WITNESS-V1\n", witnessMessage(tip), signature) != nil {
 		return errors.New("evidence witness signature invalid")
 	}
 	l.witnessStatus.Reachable = true
@@ -382,7 +387,7 @@ func decodeWitnessTip(raw []byte) (witnessTip, error) {
 	}
 	if tip.SchemaVersion != witnessSchemaVersion || tip.Sequence == 0 ||
 		len(tip.LastMAC) != 64 || len(tip.PublicKeySHA256) != 64 ||
-		len(tip.Signature) != ed25519.SignatureSize*2 || tip.WrittenUTC.IsZero() {
+		len(tip.Signature) != pqc.MLDSA87SignatureSize*2 || tip.WrittenUTC.IsZero() {
 		return witnessTip{}, errors.New("evidence witness metadata rejected")
 	}
 	if _, err := hex.DecodeString(tip.LastMAC); err != nil {

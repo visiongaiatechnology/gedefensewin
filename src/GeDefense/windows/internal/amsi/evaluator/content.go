@@ -174,6 +174,13 @@ func (evaluator *ContentEvaluator) Evaluate(ctx context.Context, request amsi.Re
 	if len(content) == 0 {
 		return amsi.Decision{Reason: "empty content"}, nil
 	}
+	rawText := string(content)
+	if decoded, ok := decodeUTF16LE(content); ok {
+		rawText = decoded
+	}
+	if isBenignPowerShellModuleManifest(request.ContentName, rawText) {
+		return amsi.Decision{Reason: "benign powershell module manifest"}, nil
+	}
 	normalized, textual := normalizeText(content)
 	if !textual {
 		return evaluateBinary(content), nil
@@ -327,6 +334,71 @@ func sortedKeys(values map[string]struct{}) []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+// isBenignPowerShellModuleManifest recognizes pure PowerShell module metadata
+// files (e.g. Microsoft.PowerShell.Utility.psd1) that merely list cmdlet names
+// such as "Add-Type", "Invoke-Expression" and "Invoke-WebRequest" inside
+// CmdletsToExport. Every executable construct is strictly forbidden so an
+// attacker cannot spoof a malicious script as a manifest.
+func isBenignPowerShellModuleManifest(contentName, rawText string) bool {
+	if !utf8.ValidString(rawText) {
+		return false
+	}
+	cn := strings.ToLower(strings.TrimSpace(contentName))
+	if cn != "" && !strings.HasSuffix(cn, ".psd1") {
+		return false
+	}
+	trimmed := strings.TrimSpace(strings.TrimPrefix(rawText, "\ufeff"))
+	if !strings.HasPrefix(trimmed, "@{") || !strings.HasSuffix(trimmed, "}") {
+		return false
+	}
+	lower := strings.ToLower(trimmed)
+	if !strings.Contains(lower, "moduleversion") || !strings.Contains(lower, "guid") ||
+		(!strings.Contains(lower, "cmdletstoexport") && !strings.Contains(lower, "functionstoexport")) {
+		return false
+	}
+	if strings.Count(trimmed, "{") != 1 || strings.Count(trimmed, "}") != 1 {
+		return false
+	}
+	if strings.ContainsAny(trimmed, ";|$`^") {
+		return false
+	}
+	for i := 0; i < len(lower); i++ {
+		if lower[i] == '(' && (i == 0 || lower[i-1] != '@') {
+			return false
+		}
+	}
+	for _, forbidden := range []string{
+		"downloadstring", "downloadfile", "downloaddata", "frombase64string",
+		"net.webclient", "amsiutils", "amsiscanbuffer", "amsiinitfailed",
+		"writeprocessmemory", "createremotethread", "virtualalloc", "virtualprotect",
+		"mimikatz", "sekurlsa", "minidump", "-encodedcommand", " -enc ", "http://",
+		"iex ", " iex", "wscript.shell", "createobject", "reg add", "schtasks",
+	} {
+		if strings.Contains(lower, forbidden) {
+			return false
+		}
+	}
+	// Every occurrence of invoke-expression must be strictly quoted as a data literal.
+	const tok = "invoke-expression"
+	for pos := 0; ; {
+		idx := strings.Index(lower[pos:], tok)
+		if idx < 0 {
+			break
+		}
+		abs := pos + idx
+		end := abs + len(tok)
+		if abs == 0 || end >= len(lower) {
+			return false
+		}
+		left, right := lower[abs-1], lower[end]
+		if !((left == '"' && right == '"') || (left == '\'' && right == '\'')) {
+			return false
+		}
+		pos = end
+	}
+	return true
 }
 
 // normalizeText returns the canonical space-delimited token form. The second

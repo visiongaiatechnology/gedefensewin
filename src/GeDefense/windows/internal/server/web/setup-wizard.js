@@ -24,6 +24,16 @@ const CASES = [
     warnings: ['Titan kann unautorisierte ausführbare Dateien in geschützte Quarantäne verschieben.', 'Unbekannte Installer werden nach der Einrichtung möglicherweise zusätzlich geprüft.'],
   },
   {
+    id: 'gamer',
+    eyebrow: 'GAMING / WORKSTATION',
+    title: 'Hoher Schutz, sauber kompatibel mit Launchern & Anti-Cheat',
+    body: 'Für Gaming-PCs mit Steam, Epic, Battle.net, GPU-Treibern und Kernel-Anti-Cheat. Empfohlen: EnterpriseBalanced, Defender blockierend, Titan STRICT ohne Auto-Quarantäne.',
+    target: 'EnterpriseBalanced',
+    titan: 'STRICT',
+    autoQuarantine: false,
+    warnings: ['Auto-Quarantäne bleibt aus, damit Game-Launcher, Mods und Shader-Caches nicht blockiert werden.', 'Signierte Launcher/Spiele-Ordner bei Bedarf gezielt als Owner-Vertrauen pflegen.'],
+  },
+  {
     id: 'business',
     eyebrow: 'UNTERNEHMEN / BÜRO',
     title: 'Nachvollziehbar schützen und reagieren',
@@ -71,6 +81,294 @@ let languageSyncHandler = null;
 let savedOwnerProcessesRaw = '';
 let savedDevRootsRaw = '';
 let liveHostSnapshot = null;
+let agentLeaseStatus = null;
+let agentLeaseError = '';
+let lastGrantedLease = null;
+let showGrantedToken = false;
+let leaseCountdownTimer = null;
+
+function downloadJsonFile(filename, data) {
+  const blob = new Blob([JSON.stringify(data, null, 2)], {type: 'application/json;charset=utf-8'});
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function formatRemaining(seconds) {
+  const sec = Math.max(0, Number(seconds || 0));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m`;
+  if (m > 0) return `${m}m ${String(s).padStart(2, '0')}s`;
+  return `${s}s`;
+}
+
+async function refreshAgentLeaseStatus() {
+  try {
+    const res = await optionalApi('/api/v1/agent-lease/status', {signal: AbortSignal.timeout(4000)});
+    if (res?.ok && res.data) {
+      agentLeaseStatus = res.data;
+      agentLeaseError = '';
+    } else {
+      agentLeaseError = res?.message || 'Status nicht verfügbar';
+    }
+  } catch (err) {
+    agentLeaseError = err?.status === 401 ? 'Bitte zuerst mit Operator-Key anmelden, um 12h-Agentenfreigaben zu verwalten.' : String(err?.message || err);
+  }
+  renderAgentLeaseList();
+}
+
+function renderAgentLeaseList() {
+  const host = overlay?.querySelector('#setupLeaseList');
+  const countBadge = overlay?.querySelector('#setupLeaseActiveBadge');
+  if (!host) return;
+  host.replaceChildren();
+  const leases = Array.isArray(agentLeaseStatus?.leases) ? agentLeaseStatus.leases : [];
+  if (countBadge) {
+    countBadge.textContent = leases.length ? `${leases.length} AKTIV` : 'KEIN ZUGRIFF (0 AKTIV)';
+    countBadge.dataset.active = leases.length ? 'true' : 'false';
+  }
+  if (agentLeaseError) {
+    host.append(el('p', 'setup-lease-muted', agentLeaseError));
+    return;
+  }
+  if (!leases.length) {
+    host.append(el('p', 'setup-lease-muted', 'Keine aktive Agentenfreigabe. Antigravity und DeepSeek haben aktuell keinerlei Zugriff.'));
+    return;
+  }
+  leases.forEach(item => {
+    const row = el('div', 'setup-lease-row');
+    const info = el('div', 'setup-lease-row-info');
+    const expiresMs = Date.parse(String(item.expires_at || ''));
+    const remSec = Number.isFinite(expiresMs) ? Math.max(0, Math.floor((expiresMs - Date.now()) / 1000)) : Number(item.remaining_seconds || 0);
+    info.append(
+      el('strong', '', `${item.client} · ${item.label || 'Agent'}`),
+      el('span', 'setup-lease-row-meta', `Scope: ${(item.scopes || []).join(', ')} · ML-DSA-87 · Ablauf in ${formatRemaining(remSec)}`)
+    );
+    const revokeBtn = el('button', 'button ghost setup-lease-revoke', 'Sofort widerrufen');
+    revokeBtn.type = 'button';
+    revokeBtn.addEventListener('click', async () => {
+      revokeBtn.disabled = true;
+      try {
+        await api(`/api/v1/agent-lease/${encodeURIComponent(item.id)}/revoke`, {method: 'POST', json: {}});
+        if (lastGrantedLease?.lease?.id === item.id) lastGrantedLease = null;
+        toast('Agentenfreigabe sofort widerrufen.', 'good');
+        await refreshAgentLeaseStatus();
+        renderGrantedLeaseBox();
+      } catch (err) {
+        toast(`Widerruf fehlgeschlagen: ${err?.message || err}`, 'warning');
+      } finally {
+        revokeBtn.disabled = false;
+      }
+    });
+    row.append(info, revokeBtn);
+    host.append(row);
+  });
+}
+
+function renderGrantedLeaseBox() {
+  const host = overlay?.querySelector('#setupLeaseGranted');
+  if (!host) return;
+  host.replaceChildren();
+  if (!lastGrantedLease) {
+    host.hidden = true;
+    return;
+  }
+  host.hidden = false;
+  host.append(
+    el('strong', 'setup-lease-granted-title', `Einmalige Freigabe erstellt (${lastGrantedLease.lease.client} · max. 12h)`),
+    el('p', 'setup-lease-muted', 'Dieser Token wird nur jetzt angezeigt und serverseitig niemals im Klartext gespeichert. Lade die .vgt-agent.json Datei für dein Plugin herunter.')
+  );
+  const tokenLine = el('div', 'setup-lease-token-line');
+  const tokenBox = el('code', 'setup-lease-token', showGrantedToken ? lastGrantedLease.token : 'vgtal1.••••••••••••••••••••••••••••••••••••••••••••');
+  const toggleBtn = el('button', 'button ghost', showGrantedToken ? 'Verbergen' : 'Anzeigen');
+  toggleBtn.type = 'button';
+  toggleBtn.addEventListener('click', () => {
+    showGrantedToken = !showGrantedToken;
+    renderGrantedLeaseBox();
+  });
+  tokenLine.append(tokenBox, toggleBtn);
+  const actions = el('div', 'setup-agents-actions');
+  const dlBtn = el('button', 'button primary', '.vgt-agent.json herunterladen');
+  dlBtn.type = 'button';
+  dlBtn.addEventListener('click', () => {
+    downloadJsonFile(lastGrantedLease.filename || 'gedefense-agent.vgt-agent.json', lastGrantedLease.document);
+    toast('Agent-Lease-Datei heruntergeladen.', 'good');
+  });
+  const copyBtn = el('button', 'button ghost', 'Token kopieren');
+  copyBtn.type = 'button';
+  copyBtn.addEventListener('click', () => {
+    void copyWizardText(lastGrantedLease.token, 'Lease-Token kopiert (nur 12h gültig).');
+  });
+  actions.append(dlBtn, copyBtn);
+  host.append(tokenLine, actions);
+}
+
+function agentLeaseBox() {
+  const box = el('section', 'setup-lease-card');
+  const head = el('div', 'setup-agents-head');
+  const copy = el('div', 'setup-agents-copy');
+  copy.append(
+    el('p', 'setup-agents-kicker', 'ZERO-MCP · P2P / LOOPBACK · ML-DSA-87 SIGNIERT'),
+    el('h4', 'setup-agents-title', 'KI-Agenten-Freigabe (max. 12 Stunden)'),
+    el('p', 'setup-agents-desc', 'Erlaube dem Antigravity- oder DeepSeek-Plugin vorübergehend Zugriff auf diese lokale Control Plane (127.0.0.1:17831). Ohne aktive Freigabe ist jeglicher Zugriff gesperrt; Ablauf erfolgt automatisch nach max. 12 h.')
+  );
+  const badge = el('span', 'setup-lease-badge', 'KEIN ZUGRIFF (0 AKTIV)');
+  badge.id = 'setupLeaseActiveBadge';
+  head.append(copy, badge);
+  box.append(head);
+
+  const form = el('div', 'setup-lease-form');
+  const clientField = el('label', 'setup-lease-field');
+  clientField.append(el('span', '', 'Agent / Plugin'));
+  const clientSel = document.createElement('select');
+  clientSel.id = 'setupLeaseClient';
+  [['antigravity', 'Antigravity (extensions/antigravity)'], ['deepseek', 'DeepSeek (extensions/deepseek)']].forEach(([val, lbl]) => {
+    const o = document.createElement('option');
+    o.value = val;
+    o.textContent = lbl;
+    clientSel.append(o);
+  });
+  clientField.append(clientSel);
+
+  const scopeField = el('label', 'setup-lease-field');
+  scopeField.append(el('span', '', 'Berechtigung'));
+  const scopeSel = document.createElement('select');
+  scopeSel.id = 'setupLeaseScope';
+  [
+    ['read', 'Nur Lesen (Empfohlen)'],
+    ['read,operate', 'Lesen + Betrieb (Scan/Reconcile)'],
+    ['read,policy', 'Lesen + Policy-Anpassung'],
+  ].forEach(([val, lbl]) => {
+    const o = document.createElement('option');
+    o.value = val;
+    o.textContent = lbl;
+    scopeSel.append(o);
+  });
+  scopeField.append(scopeSel);
+
+  const ttlField = el('label', 'setup-lease-field');
+  ttlField.append(el('span', '', 'Laufzeit'));
+  const ttlSel = document.createElement('select');
+  ttlSel.id = 'setupLeaseTTL';
+  [['12', '12 Stunden (Maximum)'], ['4', '4 Stunden'], ['1', '1 Stunde']].forEach(([val, lbl]) => {
+    const o = document.createElement('option');
+    o.value = val;
+    o.textContent = lbl;
+    ttlSel.append(o);
+  });
+  ttlField.append(ttlSel);
+
+  const labelField = el('label', 'setup-lease-field');
+  labelField.append(el('span', '', 'Bezeichnung (optional)'));
+  const labelInput = document.createElement('input');
+  labelInput.id = 'setupLeaseLabel';
+  labelInput.type = 'text';
+  labelInput.maxLength = 64;
+  labelInput.placeholder = 'z. B. Workstation Setup';
+  labelField.append(labelInput);
+
+  const reasonField = el('label', 'setup-lease-field setup-lease-field-wide');
+  reasonField.append(el('span', '', 'Begründung für Evidenz-Protokoll (min. 8 Zeichen)'));
+  const reasonInput = document.createElement('input');
+  reasonInput.id = 'setupLeaseReason';
+  reasonInput.type = 'text';
+  reasonInput.maxLength = 256;
+  reasonInput.value = 'Befristete Einrichtungshilfe durch Operator freigegeben';
+  reasonField.append(reasonInput);
+
+  form.append(clientField, scopeField, ttlField, labelField, reasonField);
+  box.append(form);
+
+  const statusLine = el('p', 'setup-agents-status');
+  statusLine.id = 'setupLeaseFeedback';
+  statusLine.hidden = true;
+
+  const actions = el('div', 'setup-agents-actions');
+  const grantBtn = el('button', 'button primary', '12h-Freigabe erstellen');
+  grantBtn.type = 'button';
+  grantBtn.id = 'setupLeaseGrantBtn';
+  grantBtn.addEventListener('click', async () => {
+    const reason = reasonInput.value.trim();
+    if (reason.length < 8) {
+      statusLine.textContent = 'Bitte eine Begründung mit mindestens 8 Zeichen angeben.';
+      statusLine.hidden = false;
+      return;
+    }
+    grantBtn.disabled = true;
+    statusLine.hidden = true;
+    try {
+      const scopes = scopeSel.value.split(',');
+      const res = await api('/api/v1/agent-lease/grant', {
+        method: 'POST',
+        json: {
+          client: clientSel.value,
+          label: labelInput.value.trim(),
+          scopes,
+          ttl_hours: Number(ttlSel.value),
+          reason,
+        },
+      });
+      lastGrantedLease = res;
+      showGrantedToken = false;
+      statusLine.textContent = `Freigabe für ${res.lease.client} erstellt (${ttlSel.value}h, ML-DSA-87 signiert).`;
+      statusLine.hidden = false;
+      toast('12h-Agentenfreigabe erstellt.', 'good');
+      await refreshAgentLeaseStatus();
+      renderGrantedLeaseBox();
+    } catch (err) {
+      statusLine.textContent = `Freigabe abgelehnt: ${err?.message || err}`;
+      statusLine.hidden = false;
+      toast(statusLine.textContent, 'warning');
+    } finally {
+      grantBtn.disabled = false;
+    }
+  });
+
+  const revokeAllBtn = el('button', 'button ghost', 'Alle widerrufen');
+  revokeAllBtn.type = 'button';
+  revokeAllBtn.addEventListener('click', async () => {
+    revokeAllBtn.disabled = true;
+    try {
+      await api('/api/v1/agent-lease/revoke-all', {method: 'POST', json: {}});
+      lastGrantedLease = null;
+      statusLine.textContent = 'Alle Agentenfreigaben wurden sofort widerrufen.';
+      statusLine.hidden = false;
+      toast(statusLine.textContent, 'good');
+      await refreshAgentLeaseStatus();
+      renderGrantedLeaseBox();
+    } catch (err) {
+      statusLine.textContent = `Widerruf fehlgeschlagen: ${err?.message || err}`;
+      statusLine.hidden = false;
+    } finally {
+      revokeAllBtn.disabled = false;
+    }
+  });
+
+  actions.append(grantBtn, revokeAllBtn);
+  box.append(actions, statusLine);
+
+  const grantedHost = el('div', 'setup-lease-granted');
+  grantedHost.id = 'setupLeaseGranted';
+  grantedHost.hidden = true;
+  box.append(grantedHost);
+
+  const listHost = el('div', 'setup-lease-list');
+  listHost.id = 'setupLeaseList';
+  box.append(listHost);
+
+  queueMicrotask(() => {
+    renderGrantedLeaseBox();
+    renderAgentLeaseList();
+  });
+  return box;
+}
 
 async function refreshLiveHostSnapshot() {
   try {
@@ -213,7 +511,9 @@ function agentsAssistantBox() {
   pre.textContent = buildWindowsAgentsMarkdown(currentAgentOptions());
   details.append(pre);
   box.append(details);
-  return box;
+  const wrap = document.createDocumentFragment();
+  wrap.append(box, agentLeaseBox());
+  return wrap;
 }
 
 function el(tag, className, text) {
@@ -269,8 +569,8 @@ function header() {
   const mark = el('span', 'setup-mark');
   mark.setAttribute('aria-hidden', 'true');
   const copy = el('div', 'setup-brand-copy');
-  copy.append(el('p', 'setup-eyebrow', 'GEDEFENSE TITAN · ERSTEINRICHTUNG'), el('h2', 'setup-title', 'Schutz vollständig aktivieren'));
-  copy.append(el('p', 'setup-subtitle', 'Ein geführter Weg von der Installation bis zur verifizierten Schutzlage. Jede Freigabe wird durch die Control Plane geprüft.'));
+  copy.append(el('p', 'setup-eyebrow', 'GEDEFENSE V7 · ERSTEINRICHTUNG'), el('h2', 'setup-title', 'Schutz vollständig aktivieren'));
+  copy.append(el('p', 'setup-subtitle', 'Geführte V7-Einrichtung mit optionaler 12h-Agentenfreigabe (Antigravity / DeepSeek, kein MCP, ML-DSA-87 signiert). Jede Freigabe wird serverseitig geprüft.'));
   brand.append(mark, copy);
   const actions = el('div', 'setup-head-actions');
   const langWrap = el('label', 'language-switcher setup-lang-switcher');
@@ -583,7 +883,7 @@ function mount() {
 
 function trapFocus(event) {
   if (event.key !== 'Tab') return;
-  const focusable = [...overlay.querySelectorAll('button:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex="0"]')].filter(node => node.offsetParent !== null);
+  const focusable = [...overlay.querySelectorAll('button:not([disabled]), select:not([disabled]), input:not([disabled]), textarea:not([disabled]), summary, [tabindex="0"]')].filter(node => node.offsetParent !== null);
   if (!focusable.length) return;
   const first = focusable[0];
   const last = focusable[focusable.length - 1];
@@ -598,10 +898,16 @@ function trapFocus(event) {
 
 function closeWizard() {
   if (busy) return;
+  if (leaseCountdownTimer) {
+    clearInterval(leaseCountdownTimer);
+    leaseCountdownTimer = null;
+  }
   if (languageSyncHandler) {
     document.removeEventListener(LANGUAGE_EVENT, languageSyncHandler);
     languageSyncHandler = null;
   }
+  lastGrantedLease = null;
+  showGrantedToken = false;
   overlay?.remove();
   overlay = null;
   if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus({preventScroll: true});
@@ -781,7 +1087,13 @@ export function openSetupWizard() {
   if (overlay) return;
   step = 0;
   mount();
+  if (!leaseCountdownTimer) {
+    leaseCountdownTimer = setInterval(() => {
+      if (overlay) renderAgentLeaseList();
+    }, 30000);
+  }
   void refreshLiveHostSnapshot();
+  void refreshAgentLeaseStatus();
 }
 
 export async function downloadAgentsBlueprint() {
@@ -801,6 +1113,12 @@ export async function initSetupWizard() {
   }
   if (!result?.ok || result.data?.complete === true) return false;
   mount();
+  if (!leaseCountdownTimer) {
+    leaseCountdownTimer = setInterval(() => {
+      if (overlay) renderAgentLeaseList();
+    }, 30000);
+  }
   void refreshLiveHostSnapshot();
+  void refreshAgentLeaseStatus();
   return true;
 }

@@ -80,10 +80,18 @@ var (
 		Data4: [8]byte{0x94, 0x37, 0xd8, 0x09, 0xec, 0xef, 0xc9, 0x71},
 	}
 
-	// guidGeDefenseWFPSublayer is the deterministic sublayer owned by GeDefense V6.
+	// guidGeDefenseWFPSublayer is the deterministic sublayer owned by GeDefense V6 (StyX).
 	guidGeDefenseWFPSublayer = syscall.GUID{
 		Data1: 0x9b2f7c14, Data2: 0x61a3, Data3: 0x4d88,
 		Data4: [8]byte{0x91, 0x0b, 0x56, 0x47, 0x45, 0x36, 0x00, 0x01},
+	}
+
+	// GUIDGeDefenseKineticWFPSublayer is the dedicated dynamic sublayer owned
+	// by Kinetic inbound port-scan/burst blocking so its dynamic WFP session
+	// never collides with StyX's dynamic sublayer ownership.
+	GUIDGeDefenseKineticWFPSublayer = syscall.GUID{
+		Data1: 0x9b2f7c14, Data2: 0x61a3, Data3: 0x4d88,
+		Data4: [8]byte{0x91, 0x0b, 0x56, 0x47, 0x45, 0x36, 0x00, 0x02},
 	}
 )
 
@@ -191,13 +199,14 @@ type WFPRuleSpec struct {
 
 // WFPConfig configures native Windows Filtering Platform sovereign policies.
 type WFPConfig struct {
-	DryRun             bool
-	BlockMetadata      bool
-	PinDNSToResolvers  bool
-	AllowedDNSServers  []netip.Addr
-	PermitAppPaths     []string
-	BlockAppPaths      []string
-	ExtraBlockPrefixes []netip.Prefix
+	DryRun               bool
+	BlockMetadata        bool
+	PinDNSToResolvers    bool
+	AllowedDNSServers    []netip.Addr
+	PermitAppPaths       []string
+	BlockAppPaths        []string
+	ExtraBlockPrefixes   []netip.Prefix
+	InboundBlockPrefixes []netip.Prefix
 }
 
 // WFPStatus reports the applied/planned WFP filter state honestly.

@@ -5,12 +5,11 @@ package witness
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"github.com/visiongaiatechnology/gedefense/windows/internal/pqc"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -30,8 +29,8 @@ func (function roundTripFunc) RoundTrip(request *http.Request) (*http.Response, 
 // clientHarness bundles the pinned certificate, receipt key and sleep recorder.
 type clientHarness struct {
 	provider       KeyProvider
-	receiptPrivate ed25519.PrivateKey
-	receiptPublic  ed25519.PublicKey
+	receiptPrivate *pqc.PrivateKey
+	receiptPublic  *pqc.PublicKey
 	certificate    *x509.Certificate
 	state          *tls.ConnectionState
 	pin            []byte
@@ -45,7 +44,7 @@ func newClientHarness(t *testing.T) *clientHarness {
 	certificate, state := testCertificate(t)
 	return &clientHarness{
 		provider: provider, receiptPrivate: receiptPrivate,
-		receiptPublic: provider.Ed25519PublicKey(), certificate: certificate,
+		receiptPublic: provider.SigningPublicKey(), certificate: certificate,
 		state: state, pin: testSPKIPin(certificate),
 	}
 }
@@ -88,7 +87,7 @@ func (harness *clientHarness) receiptTransport(t *testing.T, sequence uint64) ht
 }
 
 func TestNewClientValidation(t *testing.T) {
-	publicKey, _, err := ed25519.GenerateKey(rand.Reader)
+	_, publicKey, err := pqc.GenerateKey()
 	if err != nil {
 		t.Fatalf("generate key: %v", err)
 	}
@@ -111,7 +110,6 @@ func TestNewClientValidation(t *testing.T) {
 		{"missing pin", func(settings *ClientSettings) { settings.SPKIPin = "" }},
 		{"bad pin", func(settings *ClientSettings) { settings.SPKIPin = "xyz" }},
 		{"missing receipt key", func(settings *ClientSettings) { settings.ReceiptPublicKey = nil }},
-		{"short receipt key", func(settings *ClientSettings) { settings.ReceiptPublicKey = publicKey[:16] }},
 		{"bad host id", func(settings *ClientSettings) { settings.HostID = "bad host" }},
 		{"timeout too small", func(settings *ClientSettings) { settings.Timeout = time.Millisecond }},
 		{"private endpoint without opt-in", func(settings *ClientSettings) { settings.Endpoint = "https://127.0.0.1" }},
@@ -236,7 +234,7 @@ func TestClientResponseHardening(t *testing.T) {
 			return jsonHTTPResponse(http.StatusOK, receiptEnvelope(t, receipt), harness.state)
 		}, ErrReceiptInvalid, 1},
 		{"foreign receipt key", func() *http.Response {
-			_, otherPrivate, err := ed25519.GenerateKey(rand.Reader)
+			otherPrivate, _, err := pqc.GenerateKey()
 			if err != nil {
 				t.Fatalf("generate foreign key: %v", err)
 			}
@@ -298,7 +296,7 @@ func TestClientRefusesRedirects(t *testing.T) {
 }
 
 func TestClientProductionTransportHygiene(t *testing.T) {
-	publicKey, _, err := ed25519.GenerateKey(rand.Reader)
+	_, publicKey, err := pqc.GenerateKey()
 	if err != nil {
 		t.Fatalf("generate key: %v", err)
 	}
@@ -335,11 +333,10 @@ func TestClientProductionTransportHygiene(t *testing.T) {
 
 func TestClientPushAgainstTLSServer(t *testing.T) {
 	provider, _ := newTestKeyProvider(t)
-	_, receiptPrivate, err := ed25519.GenerateKey(rand.Reader)
+	receiptPrivate, receiptPublic, err := pqc.GenerateKey()
 	if err != nil {
 		t.Fatalf("generate receipt key: %v", err)
 	}
-	receiptPublic := receiptPrivate.Public().(ed25519.PublicKey)
 	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		var checkpoint Checkpoint
 		if err := json.NewDecoder(request.Body).Decode(&checkpoint); err != nil {

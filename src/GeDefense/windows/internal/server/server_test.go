@@ -88,6 +88,18 @@ func (f *fixedMHX) SetStyxMode(_ context.Context, mode string) (mhx.StyxStatus, 
 	return mhx.StyxStatus{Mode: mode, Enforcing: mode == mhx.StyxModeEnforce, SensorState: "active", Capability: "known", Top: []mhx.StyxFlowSnapshot{}}, nil
 }
 func (f *fixedIntegrity) Status() integrity.Status { return f.status }
+func (f *fixedIntegrity) Cancel() (integrity.Status, bool) {
+	if !f.status.Running {
+		return f.status, false
+	}
+	f.status.Running = false
+	if f.status.Enabled {
+		f.status.State = "CANCELLED"
+	} else {
+		f.status.State = "DISABLED"
+	}
+	return f.status, true
+}
 func (f *fixedIntegrity) Configure(enabled bool, hours int) (integrity.Status, error) {
 	f.status.Enabled = enabled
 	f.status.IntervalHours = hours

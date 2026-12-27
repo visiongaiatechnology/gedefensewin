@@ -6,6 +6,7 @@ package threatintel
 // compiler), not only in the UI/API layer.
 
 import (
+	platformatomic "github.com/visiongaiatechnology/gedefense/windows/internal/platform/atomic"
 	"os"
 	"path/filepath"
 	"strings"
@@ -136,7 +137,7 @@ func TestPersistedAnnotateOnlyEscalationIsClamped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := atomicWrite(feedPolicyPath(root), payload); err != nil {
+	if err := platformatomic.WriteFile(feedPolicyPath(root), ".vgt-ti-*.tmp", payload); err != nil {
 		t.Fatal(err)
 	}
 	restarted, err := NewManager(root)

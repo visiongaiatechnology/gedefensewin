@@ -202,17 +202,20 @@ func parseWFPRecord(record winapi.EventLogRecord) (wfpRecordFields, error) {
 	if err != nil {
 		return wfpRecordFields{}, err
 	}
+	direction, outbound, ok := wfpDirection(values["direction"])
+	if !ok {
+		return wfpRecordFields{}, errors.New("WFP record direction rejected")
+	}
+	// Windows Security Event 5157 legitimately logs ProcessId=0 for blocked
+	// inbound packets targeting closed ports with no owning socket. Outbound
+	// blocks always originate from a real local process and keep the PID>0 guard.
 	processID, ok := wfpParseUnsigned(values["processid"], 32)
-	if !ok || processID == 0 {
+	if !ok || (outbound && processID == 0) {
 		return wfpRecordFields{}, errors.New("WFP record process id rejected")
 	}
 	protocolValue, ok := wfpParseUnsigned(values["protocol"], 8)
 	if !ok || protocolValue == 0 {
 		return wfpRecordFields{}, errors.New("WFP record protocol rejected")
-	}
-	direction, outbound, ok := wfpDirection(values["direction"])
-	if !ok {
-		return wfpRecordFields{}, errors.New("WFP record direction rejected")
 	}
 	var remoteAddressKey, remotePortKey, localPortKey string
 	if outbound {

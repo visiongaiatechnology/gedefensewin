@@ -8,6 +8,7 @@ package threatintel
 
 import (
 	"context"
+	platformatomic "github.com/visiongaiatechnology/gedefense/windows/internal/platform/atomic"
 	"os"
 	"path/filepath"
 	"strings"
@@ -60,7 +61,7 @@ func TestClockStateIsAuthenticatedAndLoaded(t *testing.T) {
 // effective "now", and the state fails closed with an evident error.
 func TestClockStateInvalidAuthenticationFailsClosed(t *testing.T) {
 	root := t.TempDir()
-	if err := atomicWrite(feedClockPath(root), []byte(`{"schemaVersion":1,"highWaterUtc":"`+
+	if err := platformatomic.WriteFile(feedClockPath(root), ".vgt-ti-*.tmp", []byte(`{"schemaVersion":1,"highWaterUtc":"`+
 		time.Now().UTC().Add(48*time.Hour).Format(time.RFC3339Nano)+`"}`+"\n")); err != nil {
 		t.Fatal(err)
 	}

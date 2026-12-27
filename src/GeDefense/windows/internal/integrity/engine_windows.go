@@ -78,6 +78,8 @@ type Engine struct {
 	mu         sync.RWMutex
 	status     Status
 	scanCancel context.CancelFunc
+	scanDone   chan struct{}
+	scanSeq    uint64
 	scanWG     sync.WaitGroup
 	closed     bool
 }
@@ -135,14 +137,22 @@ func (e *Engine) Configure(enabled bool, intervalHours int) (Status, error) {
 		return Status{}, errors.New("integrity interval rejected")
 	}
 	e.mu.Lock()
+	var cancelToStop context.CancelFunc
+	var doneToWait chan struct{}
 	e.status.Enabled = enabled
 	e.status.IntervalHours = intervalHours
 	// A successful operator configuration replaces a previously rejected/
 	// legacy state; keeping the old error would make a healthy monitor look
 	// broken forever after repair.
 	e.status.Error = ""
-	if !enabled && !e.status.Running {
-		e.status.State = "DISABLED"
+	if !enabled {
+		if e.status.Running && e.scanCancel != nil {
+			cancelToStop = e.scanCancel
+			doneToWait = e.scanDone
+			e.scanCancel = nil
+		} else if !e.status.Running {
+			e.status.State = "DISABLED"
+		}
 	}
 	if enabled && !e.status.Running {
 		e.status.State = "SCHEDULED"
@@ -154,6 +164,15 @@ func (e *Engine) Configure(enabled bool, intervalHours int) (Status, error) {
 	}
 	status := e.status
 	e.mu.Unlock()
+	if cancelToStop != nil {
+		cancelToStop()
+		waitScanDone(doneToWait, 1500*time.Millisecond)
+		e.mu.Lock()
+		if !e.status.Enabled && !e.status.Running {
+			e.status.State = "DISABLED"
+		}
+		e.mu.Unlock()
+	}
 	if err := e.persist(); err != nil {
 		return Status{}, err
 	}
@@ -179,7 +198,11 @@ func (e *Engine) Start() error {
 		return errors.New("integrity scan already running")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	e.scanSeq++
+	seq := e.scanSeq
 	e.scanCancel = cancel
+	e.scanDone = done
 	e.status.Running = true
 	e.status.State = "SCANNING"
 	e.status.StartedUTC = time.Now().UTC()
@@ -192,9 +215,40 @@ func (e *Engine) Start() error {
 	e.mu.Unlock()
 	go func() {
 		defer e.scanWG.Done()
-		e.scan(ctx)
+		defer close(done)
+		e.scan(ctx, seq)
 	}()
 	return nil
+}
+
+// Cancel requests immediate cancellation of an active integrity scan and waits
+// briefly for workers to unwind so callers receive an honest terminal state.
+func (e *Engine) Cancel() (Status, bool) {
+	e.mu.Lock()
+	if !e.status.Running || e.scanCancel == nil {
+		status := e.status
+		e.mu.Unlock()
+		return status, false
+	}
+	cancel := e.scanCancel
+	done := e.scanDone
+	e.scanCancel = nil
+	e.mu.Unlock()
+	cancel()
+	waitScanDone(done, 1500*time.Millisecond)
+	return e.Status(), true
+}
+
+func waitScanDone(done chan struct{}, timeout time.Duration) {
+	if done == nil {
+		return
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+	}
 }
 
 func (e *Engine) Changes(limit, offset int) (changes []Change, err error) {
@@ -256,17 +310,17 @@ func (e *Engine) Changes(limit, offset int) (changes []Change, err error) {
 	return result, scanner.Err()
 }
 
-func (e *Engine) scan(ctx context.Context) {
+func (e *Engine) scan(ctx context.Context, seq uint64) {
 	previous := e.Status().Generation
 	generation, err := newGenerationID()
 	if err != nil {
-		e.finishFailure(err)
+		e.finishFailure(seq, err)
 		return
 	}
 	temporary := filepath.Join(e.root, "snapshots", "."+generation+".tmp")
 	final := filepath.Join(e.root, "snapshots", generation)
 	if err := os.Mkdir(temporary, 0o700); err != nil {
-		e.finishFailure(err)
+		e.finishFailure(seq, err)
 		return
 	}
 	committed := false
@@ -277,25 +331,45 @@ func (e *Engine) scan(ctx context.Context) {
 	}()
 	counters, err := e.writeSnapshot(ctx, temporary)
 	if err != nil {
-		e.finishFailure(err)
+		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
+			e.finishCancelled(seq, counters)
+			return
+		}
+		e.finishFailure(seq, err)
+		return
+	}
+	if ctx.Err() != nil {
+		e.finishCancelled(seq, counters)
 		return
 	}
 	added, modified, deleted, stored, err := e.compare(previous, temporary)
 	if err != nil {
-		e.finishFailure(err)
+		e.finishFailure(seq, err)
+		return
+	}
+	if ctx.Err() != nil {
+		e.finishCancelled(seq, counters)
 		return
 	}
 	if err := e.writeSnapshotManifest(temporary, generation, int64(counters.hashed)); err != nil {
-		e.finishFailure(err)
+		e.finishFailure(seq, err)
+		return
+	}
+	if ctx.Err() != nil {
+		e.finishCancelled(seq, counters)
 		return
 	}
 	if err := os.Rename(temporary, final); err != nil {
-		e.finishFailure(err)
+		e.finishFailure(seq, err)
 		return
 	}
 	committed = true
 	now := time.Now().UTC()
 	e.mu.Lock()
+	if e.scanSeq != seq {
+		e.mu.Unlock()
+		return
+	}
 	e.status.Running = false
 	e.status.State = map[bool]string{true: "BASELINE_CREATED", false: "VERIFIED"}[previous == ""]
 	e.status.LastScanUTC = now
@@ -310,9 +384,10 @@ func (e *Engine) scan(ctx context.Context) {
 	e.status.Deleted = deleted
 	e.status.ChangesStored = stored
 	e.scanCancel = nil
+	e.scanDone = nil
 	e.mu.Unlock()
 	if err := e.persist(); err != nil {
-		e.finishFailure(err)
+		e.finishFailure(seq, err)
 		return
 	}
 	e.pruneGenerations(maximumRetainedGenerations)
@@ -692,12 +767,40 @@ func (e *Engine) updateProgress(discovered, hashed, bytes, readErrors uint64) {
 	e.mu.Unlock()
 }
 
-func (e *Engine) finishFailure(err error) {
+func (e *Engine) finishCancelled(seq uint64, counters scanCounters) {
 	e.mu.Lock()
+	if e.scanSeq != seq {
+		e.mu.Unlock()
+		return
+	}
+	e.status.Running = false
+	e.status.FilesDiscovered = counters.discovered
+	e.status.FilesHashed = counters.hashed
+	e.status.BytesHashed = counters.bytes
+	e.status.ReadErrors = counters.errors
+	if e.status.Enabled {
+		e.status.State = "CANCELLED"
+	} else {
+		e.status.State = "DISABLED"
+	}
+	e.status.Error = ""
+	e.scanCancel = nil
+	e.scanDone = nil
+	e.mu.Unlock()
+	_ = e.appendEvidence("integrity.scan", "fixed-drive-sha256", "cancelled")
+}
+
+func (e *Engine) finishFailure(seq uint64, err error) {
+	e.mu.Lock()
+	if e.scanSeq != seq {
+		e.mu.Unlock()
+		return
+	}
 	e.status.Running = false
 	e.status.State = "FAILED"
 	e.status.Error = err.Error()
 	e.scanCancel = nil
+	e.scanDone = nil
 	e.mu.Unlock()
 	_ = e.appendEvidence("integrity.scan", "fixed-drive-sha256", "failed")
 }

@@ -4,14 +4,13 @@ package witness
 
 import (
 	"bytes"
-	"crypto/ed25519"
-	"crypto/rand"
 	"errors"
+	"github.com/visiongaiatechnology/gedefense/windows/internal/pqc"
 	"testing"
 )
 
 func TestNewStaticKeyProvider(t *testing.T) {
-	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	privateKey, publicKey, err := pqc.GenerateKey()
 	if err != nil {
 		t.Fatalf("generate key: %v", err)
 	}
@@ -20,23 +19,17 @@ func TestNewStaticKeyProvider(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewStaticKeyProvider: %v", err)
 	}
-	if !bytes.Equal(provider.Ed25519PublicKey(), publicKey) {
+	if !bytes.Equal(provider.SigningPublicKey().Encode(), publicKey.Encode()) {
 		t.Fatal("provider returned a different public key")
 	}
 	if !bytes.Equal(provider.OutboxKey(), outboxKey) {
 		t.Fatal("provider returned a different outbox key")
 	}
-	// The provider must copy its inputs.
-	privateKey[0] ^= 0xff
 	outboxKey[0] ^= 0xff
 	if bytes.Equal(provider.OutboxKey(), outboxKey) {
 		t.Fatal("provider aliased the caller's outbox key")
 	}
-	publicCopy := provider.Ed25519PublicKey()
-	publicCopy[0] ^= 0xff
-	if bytes.Equal(provider.Ed25519PublicKey(), publicCopy) {
-		t.Fatal("provider aliased the returned public key")
-	}
+	_ = provider.SigningPublicKey()
 	if _, err := NewStaticKeyProvider(nil, outboxKey); !errors.Is(err, ErrKeyProvider) {
 		t.Fatalf("nil private key error is %v", err)
 	}
@@ -47,7 +40,7 @@ func TestNewStaticKeyProvider(t *testing.T) {
 
 func TestStaticKeyProviderSignsAndFingerprint(t *testing.T) {
 	provider, _ := newTestKeyProvider(t)
-	publicKey := provider.Ed25519PublicKey()
+	publicKey := provider.SigningPublicKey()
 	fingerprint := PublicKeyFingerprint(publicKey)
 	if len(fingerprint) != 64 || !validLowerHex(fingerprint) {
 		t.Fatalf("fingerprint %q is not a lowercase hex SHA-256 digest", fingerprint)
@@ -60,7 +53,7 @@ func TestStaticKeyProviderSignsAndFingerprint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SignCheckpointDigest: %v", err)
 	}
-	if len(signature) != ed25519.SignatureSize || !ed25519.Verify(publicKey, digest, signature) {
+	if len(signature) != pqc.MLDSA87SignatureSize || pqc.Verify(publicKey, "VGT-WITNESS-CHECKPOINT-V1\n", digest, signature) != nil {
 		t.Fatal("provider signature does not verify")
 	}
 }

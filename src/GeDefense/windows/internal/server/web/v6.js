@@ -1,7 +1,7 @@
 // STATUS: PLATIN VGT SUPREME
 'use strict';
 
-import {getGiefCapability, getV6Isolation, getV6Posture, getV6Status, getXdrSbc, getXdrSecCrit, setStyxWhitelist, setV6Mode} from './api.js';
+import {getGiefCapability, getSentinelStatus, getV6Isolation, getV6Posture, getV6Status, getXdrSbc, getXdrSecCrit, setStyxWhitelist, setV6Mode} from './api.js';
 import {byId, clear, formatBytes, metric, node, pill, requestReason, setBusy, setText, severity, toast} from './dom.js';
 
 let initialized = false;
@@ -141,6 +141,53 @@ export function bindV6() {
     ev.preventDefault();
     byId('v6WhitelistAddBtn')?.click();
   });
+  byId('v6SentinelSyncBtn')?.addEventListener('click', () => {
+    void syncSentinelAppsToStyxWhitelist();
+  });
+}
+
+async function syncSentinelAppsToStyxWhitelist() {
+  if (v6ModeBusy) return;
+  const btn = byId('v6SentinelSyncBtn');
+  if (btn) setBusy(btn, true);
+  try {
+    const sentinel = await getSentinelStatus();
+    const pinned = (Array.isArray(sentinel?.whitelist) ? sentinel.whitelist : [])
+      .filter(item => item && item.enabled && typeof item.pathPattern === 'string')
+      .map(item => item.pathPattern.trim())
+      .filter(p => p && !p.includes('*') && !p.includes('?') && p.includes('\\'));
+    const existing = Array.isArray(currentV6?.styxWhitelist) ? currentV6.styxWhitelist : [];
+    const seen = new Set(existing.map(v => String(v).toLowerCase()));
+    const additions = [];
+    for (const p of pinned) {
+      const k = p.toLowerCase();
+      if (!seen.has(k)) {
+        seen.add(k);
+        additions.push(p);
+      }
+    }
+    if (!additions.length) {
+      toast('Alle freigegebenen Sentinel-Programmpfade sind bereits in der StyX-Whitelist.', 'info');
+      return;
+    }
+    const reason = await requestReason({
+      title: 'Vertraute Sentinel-Apps übernehmen',
+      text: `${additions.length} konkrete, in Sentinel aktivierte Programmpfade (ohne Wildcards) werden in die StyX-Whitelist übernommen.`,
+      label: 'Begründung (mind. 8 Zeichen)',
+      confirmLabel: 'Übernehmen',
+      tone: 'primary',
+    });
+    if (!reason) return;
+    const merged = [...existing, ...additions];
+    const updated = await setStyxWhitelist({action: 'set', entries: merged, reason});
+    currentV6 = updated;
+    renderV6(updated);
+    toast(`${additions.length} Sentinel-App-Pfade in die StyX-Whitelist übernommen.`, 'good');
+  } catch (error) {
+    toast(`Sentinel-Übernahme fehlgeschlagen: ${error?.message || error}`, 'bad');
+  } finally {
+    if (btn) setBusy(btn, false);
+  }
 }
 
 async function applyStyxWhitelist({action = 'add', entry = '', onSuccess = null} = {}) {

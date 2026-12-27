@@ -75,7 +75,7 @@ func TestEngineCheckpointChain(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first checkpoint: %v", err)
 	}
-	if err := VerifyCheckpoint(first, provider.Ed25519PublicKey()); err != nil {
+	if err := VerifyCheckpoint(first, provider.SigningPublicKey()); err != nil {
 		t.Fatalf("first checkpoint does not verify: %v", err)
 	}
 	if first.Sequence != 3 || first.SegmentLastSequence != 3 || first.EventCount != 3 {

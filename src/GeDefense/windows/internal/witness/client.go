@@ -20,7 +20,6 @@ package witness
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
@@ -28,6 +27,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/visiongaiatechnology/gedefense/windows/internal/pqc"
 	"io"
 	"mime"
 	"net/http"
@@ -71,7 +71,7 @@ type ClientSettings struct {
 	// SPKIPin is the server certificate SPKI pin (hex or base64, 32 raw bytes).
 	SPKIPin string
 	// ReceiptPublicKey is the pinned Ed25519 receipt verification key.
-	ReceiptPublicKey ed25519.PublicKey
+	ReceiptPublicKey *pqc.PublicKey
 	// HostID identifies this host.
 	HostID string
 	// Timeout bounds one round trip. Zero selects DefaultTimeout.
@@ -87,7 +87,7 @@ type ClientSettings struct {
 type clientConfig struct {
 	endpoint     *url.URL
 	spkiPin      []byte
-	receiptKey   ed25519.PublicKey
+	receiptKey   *pqc.PublicKey
 	hostID       string
 	timeout      time.Duration
 	allowPrivate bool
@@ -100,7 +100,7 @@ type clientConfig struct {
 type Client struct {
 	endpoint   *url.URL
 	hostID     string
-	receiptKey ed25519.PublicKey
+	receiptKey *pqc.PublicKey
 	httpClient *http.Client
 	now        func() time.Time
 	sleep      func(context.Context, time.Duration) error
@@ -150,7 +150,7 @@ func NewClient(settings ClientSettings) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(settings.ReceiptPublicKey) != ed25519.PublicKeySize {
+	if settings.ReceiptPublicKey == nil {
 		return nil, fmt.Errorf("%w: receipt public key must be a 32-byte Ed25519 key", ErrSettingsInvalid)
 	}
 	if err := validateHostID(settings.HostID); err != nil {
@@ -165,7 +165,7 @@ func NewClient(settings ClientSettings) (*Client, error) {
 	}
 	return newClient(clientConfig{
 		endpoint: parsed, spkiPin: pin,
-		receiptKey: append(ed25519.PublicKey(nil), settings.ReceiptPublicKey...),
+		receiptKey: settings.ReceiptPublicKey,
 		hostID:     settings.HostID, timeout: timeout,
 		allowPrivate: settings.AllowPrivateDestinations,
 	})
@@ -179,7 +179,7 @@ func newClient(cfg clientConfig) (*Client, error) {
 	if len(cfg.spkiPin) != sha256.Size {
 		return nil, fmt.Errorf("%w: SPKI pin must be a SHA-256 digest", ErrSettingsInvalid)
 	}
-	if len(cfg.receiptKey) != ed25519.PublicKeySize {
+	if cfg.receiptKey == nil {
 		return nil, fmt.Errorf("%w: receipt public key is required", ErrSettingsInvalid)
 	}
 	if err := validateHostID(cfg.hostID); err != nil {
@@ -202,7 +202,7 @@ func newClient(cfg clientConfig) (*Client, error) {
 	}
 	return &Client{
 		endpoint: cfg.endpoint, hostID: cfg.hostID,
-		receiptKey: append(ed25519.PublicKey(nil), cfg.receiptKey...),
+		receiptKey: cfg.receiptKey,
 		now:        cfg.now, sleep: cfg.sleep,
 		httpClient: &http.Client{
 			Transport: transport,

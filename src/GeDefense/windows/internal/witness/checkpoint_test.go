@@ -4,12 +4,11 @@ package witness
 
 import (
 	"bytes"
-	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"github.com/visiongaiatechnology/gedefense/windows/internal/pqc"
 	"strings"
 	"testing"
 )
@@ -20,7 +19,7 @@ func TestCheckpointRoundTripAndVerify(t *testing.T) {
 	if err := ValidateCheckpoint(checkpoint); err != nil {
 		t.Fatalf("signed checkpoint is invalid: %v", err)
 	}
-	if err := VerifyCheckpoint(checkpoint, provider.Ed25519PublicKey()); err != nil {
+	if err := VerifyCheckpoint(checkpoint, provider.SigningPublicKey()); err != nil {
 		t.Fatalf("verify signed checkpoint: %v", err)
 	}
 	encoded, err := EncodeCheckpoint(checkpoint)
@@ -124,28 +123,28 @@ func TestCheckpointTamperRejected(t *testing.T) {
 	checkpoint := signedTestCheckpoint(t, provider)
 	tampered := checkpoint
 	tampered.LedgerTipSHA256 = testDigest("tampered-tip")
-	if err := VerifyCheckpoint(tampered, provider.Ed25519PublicKey()); err == nil {
+	if err := VerifyCheckpoint(tampered, provider.SigningPublicKey()); err == nil {
 		t.Fatal("tampered checkpoint body verified")
 	}
 	tampered = checkpoint
 	tampered.Sequence = checkpoint.Sequence + 1
-	if err := VerifyCheckpoint(tampered, provider.Ed25519PublicKey()); err == nil {
+	if err := VerifyCheckpoint(tampered, provider.SigningPublicKey()); err == nil {
 		t.Fatal("tampered sequence verified")
 	}
 	digest, err := ComputeCheckpointDigest(checkpoint)
 	if err != nil {
 		t.Fatalf("compute digest: %v", err)
 	}
-	_, otherPrivate, err := ed25519.GenerateKey(rand.Reader)
+	otherPrivate, _, err := pqc.GenerateKey()
 	if err != nil {
 		t.Fatalf("generate foreign key: %v", err)
 	}
 	forged := checkpoint
-	forged.Signature = base64.RawURLEncoding.EncodeToString(ed25519.Sign(otherPrivate, digest[:]))
-	if err := VerifyCheckpoint(forged, provider.Ed25519PublicKey()); !errors.Is(err, ErrCheckpointSignature) {
+	forged.Signature = base64.RawURLEncoding.EncodeToString(func() []byte { s, _ := pqc.Sign(otherPrivate, "VGT-WITNESS-CHECKPOINT-V1\n", digest[:]); return s }())
+	if err := VerifyCheckpoint(forged, provider.SigningPublicKey()); !errors.Is(err, ErrCheckpointSignature) {
 		t.Fatalf("forged signature error is %v, want ErrCheckpointSignature", err)
 	}
-	otherPublic, _, err := ed25519.GenerateKey(rand.Reader)
+	_, otherPublic, err := pqc.GenerateKey()
 	if err != nil {
 		t.Fatalf("generate foreign public key: %v", err)
 	}

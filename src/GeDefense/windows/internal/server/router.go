@@ -31,6 +31,7 @@ const (
 	confirmationRemoveDevelopmentRoot = "REMOVE DEVELOPMENT ROOT"
 	confirmationOwnerProcessImages    = "UPDATE OWNER PROCESS IMAGES"
 	confirmationResumeContainment     = "RESUME CONTAINED PROCESS"
+	confirmationPurgeQuarantine       = "PURGE TITAN QUARANTINE"
 	setupConfirmation                 = "COMPLETE SETUP"
 )
 
@@ -131,6 +132,8 @@ func (s *Server) routes() http.Handler {
 	// (UI-FIND-001 / AN-FIND-004).
 	mux.HandleFunc("POST /api/v1/session/exchange", s.exchange)
 	mux.HandleFunc("POST /api/v1/session/operator", s.operatorBroker)
+	mux.HandleFunc("GET /api/v1/session/password/status", s.passwordStatus)
+	mux.HandleFunc("POST /api/v1/session/password/login", s.passwordLogin)
 
 	// Break-glass / administrative routes require the file master credential.
 	master := func(pattern string, handler http.HandlerFunc) {
@@ -152,6 +155,7 @@ func (s *Server) routes() http.Handler {
 	}
 	route(http.MethodPost, "/api/v1/session/logout", authRead, "", s.sessionLogout)
 	route(http.MethodGet, "/api/v1/session/state", authRead, "", s.sessionState)
+	route(http.MethodPost, "/api/v1/session/password/config", authPolicy, "", s.passwordConfig)
 
 	// Window host routes: master credential or a window-scoped session.
 	window := func(method, pattern string, handler http.HandlerFunc) {
@@ -240,6 +244,7 @@ func (s *Server) routes() http.Handler {
 	read("/api/v1/integrity/changes", s.integrityChanges)
 	confirmed("/api/v1/integrity/configuration", confirmationIntegrityMonitoring, s.integrityConfiguration)
 	operate("/api/v1/integrity/scan", s.integrityScan)
+	operate("/api/v1/integrity/cancel", s.integrityCancel)
 	read("/api/v1/titan/status", s.titanStatus)
 	read("/api/v1/titan/events", s.titanEvents)
 	read("/api/v1/titan/quarantine", s.titanQuarantine)
@@ -248,6 +253,7 @@ func (s *Server) routes() http.Handler {
 	operate("/api/v1/titan/events/acknowledge", s.titanAcknowledgeOpenFindings)
 	policy("/api/v1/titan/quarantine/{id}/restore", s.titanRestore)
 	policy("/api/v1/titan/quarantine/{id}/review", s.titanReview)
+	confirmed("/api/v1/titan/quarantine/purge", confirmationPurgeQuarantine, s.titanPurgeQuarantine)
 	read("/api/v1/titan/policy", s.titanPolicy)
 	policy("/api/v1/titan/policy", s.titanSetPolicy)
 	read("/api/v1/titan/permits", s.titanPermits)
@@ -300,8 +306,39 @@ func (s *Server) routes() http.Handler {
 	policy("/api/v1/xdr/permits", s.xdrPermitIssue)
 	route(http.MethodDelete, "/api/v1/xdr/permits/{id}", authPolicy, "", s.xdrPermitDelete)
 	read("/api/v1/xdr/review", s.xdrReviewList)
+	operate("/api/v1/xdr/review/ack-batch", s.xdrReviewAckBatch)
 	operate("/api/v1/xdr/review/{id}/ack", s.xdrReviewAck)
 	route(http.MethodDelete, "/api/v1/xdr/review/{id}", authOperate, "", s.xdrReviewDismiss)
 	read("/api/v1/chameleon/status", s.chameleonStatusHandler)
-	return s.headers(mux)
+
+	// V7 Guardian read-only PQC companion sender routes (default-off).
+	read("/api/v1/guardian/status", s.guardianStatus)
+	policy("/api/v1/guardian/config", s.guardianUpdateConfig)
+	policy("/api/v1/guardian/pair/start", s.guardianPairStart)
+	policy("/api/v1/guardian/pair/download", s.guardianPairDownload)
+	policy("/api/v1/guardian/pair/cancel", s.guardianPairCancel)
+	policy("/api/v1/guardian/clients/{id}/revoke", s.guardianRevokeClient)
+	route(http.MethodDelete, "/api/v1/guardian/clients/{id}", authPolicy, "", s.guardianRevokeClient)
+
+	// V7 12h operator-approved local AI agent leases (Antigravity / DeepSeek, zero MCP).
+	read("/api/v1/agent-lease/status", s.agentLeaseStatus)
+	policy("/api/v1/agent-lease/grant", s.agentLeaseGrant)
+	policy("/api/v1/agent-lease/revoke-all", s.agentLeaseRevokeAll)
+	policy("/api/v1/agent-lease/{id}/revoke", s.agentLeaseRevoke)
+	route(http.MethodDelete, "/api/v1/agent-lease/{id}", authPolicy, "", s.agentLeaseRevoke)
+
+	// V7 Killerdom-backed Windows L7/WAF reverse proxy & stateless inspector (default-off).
+	read("/api/v1/waf/status", s.wafStatus)
+	read("/api/v1/waf/events", s.wafEvents)
+	policy("/api/v1/waf/config", s.wafUpdateConfig)
+	operate("/api/v1/waf/inspect", s.wafInspect)
+	return wafLifecycleHandler{Handler: s.headers(mux), server: s}
 }
+
+type wafLifecycleHandler struct {
+	http.Handler
+	server *Server
+}
+
+func (h wafLifecycleHandler) StartWAF() error { return h.server.StartWAF() }
+func (h wafLifecycleHandler) StopWAF() error  { return h.server.StopWAF() }

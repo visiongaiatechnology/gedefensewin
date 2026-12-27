@@ -5,11 +5,59 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
 	"github.com/visiongaiatechnology/gedefense/windows/internal/threatintel"
 )
+
+const (
+	// threatWFPVerifyInterval bounds how fast native Windows Firewall drift
+	// (e.g. rules removed by an update, VPN, or operator) is detected via
+	// read-only COM inspection without spawning PowerShell.
+	threatWFPVerifyInterval = 2 * time.Minute
+	// maxFastFeedRetries limits rapid post-boot retries when blocking feeds
+	// are incomplete so transient NIC/DNS races heal quickly without hammering
+	// upstream feed endpoints during real outages.
+	maxFastFeedRetries = 3
+)
+
+var (
+	verifyNativeThreatIntelFirewallFunc = verifyNativeThreatIntelFirewall
+	enforcementRetrySteps               = []time.Duration{
+		5 * time.Second,
+		15 * time.Second,
+		30 * time.Second,
+		time.Minute,
+		2 * time.Minute,
+		5 * time.Minute,
+	}
+	feedStartupRetrySteps = []time.Duration{
+		20 * time.Second,
+		time.Minute,
+		3 * time.Minute,
+	}
+)
+
+func enforcementRetryBackoff(attempt int) time.Duration {
+	if attempt <= 1 {
+		return enforcementRetrySteps[0]
+	}
+	idx := attempt - 1
+	if idx >= len(enforcementRetrySteps) {
+		return enforcementRetrySteps[len(enforcementRetrySteps)-1]
+	}
+	return enforcementRetrySteps[idx]
+}
+
+func enforcementSnapshotPresent(path string) bool {
+	if strings.TrimSpace(path) == "" {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular() && info.Size() > 0
+}
 
 func (e *Engine) SyncFeeds(ctx context.Context) error {
 	e.threatEnforceMu.Lock()
@@ -21,6 +69,13 @@ func (e *Engine) SyncFeeds(ctx context.Context) error {
 	status := e.feeds.Status()
 	if err := e.applyThreatEnforcementLocked(ctx, status); err != nil {
 		return err
+	}
+	e.reconcileKinetic(time.Now().UTC())
+	e.mu.RLock()
+	policyHealthy := e.protectionHealth == "VERIFIED"
+	e.mu.RUnlock()
+	if !policyHealthy {
+		e.wakePolicy()
 	}
 	return e.ledger.Append("mhx.intelligence", "12h-sync", "verified")
 }
@@ -51,8 +106,28 @@ func (e *Engine) applyThreatEnforcementLocked(ctx context.Context, status threat
 		return errors.New("threat intelligence enforcement snapshot is not ready")
 	}
 	if e.threatEnforcementConverged(status) {
-		if rules, clean := verifyNativeThreatIntelFirewall(ctx, status.EnforcementGeneration); clean && rules > 0 {
+		if rules, clean := verifyNativeThreatIntelFirewallFunc(ctx, status.EnforcementGeneration); clean && rules > 0 {
 			return nil
+		}
+	} else if status.State != "FAILED" && enforcementSnapshotPresent(e.feeds.SnapshotPath()) {
+		// Cold-start / post-update self-healing: if the exact desired
+		// generation is already enforced cleanly in Windows Firewall with zero
+		// stale rule generations, verify and adopt it natively without spawning
+		// PowerShell or contending on policyGate.
+		if rules, clean := verifyNativeThreatIntelFirewallFunc(ctx, status.EnforcementGeneration); clean && rules > 0 {
+			e.setThreatEnforcementVerified(status, FirewallResult{
+				TimestampUTC:         time.Now().UTC().Format(time.RFC3339Nano),
+				Indicators:           status.BlockingIndicators,
+				Rules:                rules,
+				Shards:               rules / 2,
+				Generation:           status.EnforcementGeneration,
+				Mode:                 "native-verified",
+				CleanupPending:       false,
+				ProtectionGeneration: status.ProtectionGeneration,
+				ProtectedPrefixCount: status.ProtectedPrefixes,
+			})
+			e.reconcileKinetic(time.Now().UTC())
+			return e.ledger.Append("mhx.intelligence", "firewall-enforcement", "verified-native")
 		}
 	}
 	e.setThreatEnforcementApplying(status)
@@ -131,20 +206,34 @@ func (e *Engine) setThreatEnforcementVerified(status threatintel.Status, result 
 }
 
 func (e *Engine) threatEnforcementNeedsReconcile(status threatintel.Status) bool {
-	if status.BlockingIndicators <= 0 || status.BlockingFeedsReady != status.BlockingFeedsTotal || len(status.EnforcementGeneration) != 64 {
+	if status.BlockingIndicators <= 0 || status.BlockingFeedsTotal <= 0 || status.BlockingFeedsReady != status.BlockingFeedsTotal || len(status.EnforcementGeneration) != 64 {
 		return false
 	}
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	return e.threatEnforcement.ActiveGeneration != status.EnforcementGeneration || (e.threatEnforcement.State != "VERIFIED" && e.threatEnforcement.State != "VERIFIED_CLEANUP_PENDING")
+	return e.threatEnforcement.ActiveGeneration != status.EnforcementGeneration ||
+		e.threatEnforcement.ProtectionGeneration != status.ProtectionGeneration ||
+		e.threatEnforcement.Indicators != status.BlockingIndicators ||
+		(e.threatEnforcement.State != "VERIFIED" && e.threatEnforcement.State != "VERIFIED_CLEANUP_PENDING")
+}
+
+func (e *Engine) threatFeedsIncomplete(status threatintel.Status) bool {
+	return status.State == "FAILED" || status.Indicators <= 0 || status.BlockingFeedsTotal <= 0 || status.BlockingFeedsReady < status.BlockingFeedsTotal
 }
 
 func (e *Engine) intelligenceLoop(stop <-chan struct{}) {
 	var enforcementRetryUTC time.Time
+	var enforcementAttempts int
+	var feedRetryUTC time.Time
+	var feedFastAttempts int
+	nextNativeVerifyUTC := time.Now().UTC().Add(threatWFPVerifyInterval)
 	for {
 		status := e.feeds.Status()
 		now := time.Now().UTC()
 		feedDue := status.NextSyncUTC.IsZero() || !now.Before(status.NextSyncUTC)
+		if !feedDue && !feedRetryUTC.IsZero() && !now.Before(feedRetryUTC) && e.threatFeedsIncomplete(status) {
+			feedDue = true
+		}
 		enforcementDue := e.threatEnforcementNeedsReconcile(status) && (enforcementRetryUTC.IsZero() || !now.Before(enforcementRetryUTC))
 		if feedDue || enforcementDue {
 			ctx, cancel := context.WithTimeout(context.Background(), 7*time.Minute)
@@ -155,22 +244,60 @@ func (e *Engine) intelligenceLoop(stop <-chan struct{}) {
 				err = e.applyThreatEnforcement(ctx, status)
 			}
 			cancel()
-			if err != nil && e.threatEnforcementNeedsReconcile(e.feeds.Status()) {
-				enforcementRetryUTC = time.Now().UTC().Add(threatintel.FailureRetryInterval)
+			updated := e.feeds.Status()
+			finishedAt := time.Now().UTC()
+			if feedDue {
+				if (err != nil || e.threatFeedsIncomplete(updated)) && feedFastAttempts < maxFastFeedRetries {
+					feedRetryUTC = finishedAt.Add(feedStartupRetrySteps[feedFastAttempts])
+					feedFastAttempts++
+				} else if !e.threatFeedsIncomplete(updated) {
+					feedRetryUTC = time.Time{}
+					feedFastAttempts = 0
+				} else {
+					feedRetryUTC = time.Time{}
+				}
+			}
+			if err != nil && e.threatEnforcementNeedsReconcile(updated) {
+				enforcementAttempts++
+				enforcementRetryUTC = finishedAt.Add(enforcementRetryBackoff(enforcementAttempts))
 			} else {
+				enforcementAttempts = 0
 				enforcementRetryUTC = time.Time{}
+				nextNativeVerifyUTC = finishedAt.Add(threatWFPVerifyInterval)
 			}
 			if err == nil {
 				// A freshly verified Threat-IP/WFP generation is exactly the
 				// trigger for promoting a persisted Kinetic arming intent.
-				e.reconcileKinetic(time.Now().UTC())
+				e.reconcileKinetic(finishedAt)
 			}
 			continue
 		}
 
+		// Periodic lightweight native WFP read-back: detects out-of-band rule
+		// removal/drift within 2 minutes without spawning PowerShell.
+		if !now.Before(nextNativeVerifyUTC) {
+			if e.threatEnforcementConverged(status) && enforcementSnapshotPresent(e.feeds.SnapshotPath()) {
+				verifyCtx, verifyCancel := context.WithTimeout(context.Background(), 15*time.Second)
+				rules, clean := verifyNativeThreatIntelFirewallFunc(verifyCtx, status.EnforcementGeneration)
+				verifyCancel()
+				if !clean || rules <= 0 {
+					e.setThreatEnforcementFailure(status.EnforcementGeneration, "native WFP rule verification detected drift; self-healing queued")
+					enforcementRetryUTC = time.Time{}
+					continue
+				}
+			}
+			nextNativeVerifyUTC = now.Add(threatWFPVerifyInterval)
+		}
+
 		nextWake := status.NextSyncUTC
+		if e.threatFeedsIncomplete(status) && !feedRetryUTC.IsZero() && (nextWake.IsZero() || feedRetryUTC.Before(nextWake)) {
+			nextWake = feedRetryUTC
+		}
 		if e.threatEnforcementNeedsReconcile(status) && !enforcementRetryUTC.IsZero() && (nextWake.IsZero() || enforcementRetryUTC.Before(nextWake)) {
 			nextWake = enforcementRetryUTC
+		}
+		if !nextNativeVerifyUTC.IsZero() && (nextWake.IsZero() || nextNativeVerifyUTC.Before(nextWake)) {
+			nextWake = nextNativeVerifyUTC
 		}
 		delay := time.Until(nextWake)
 		if delay < 0 {
@@ -187,14 +314,16 @@ func (e *Engine) intelligenceLoop(stop <-chan struct{}) {
 			}
 			return
 		case <-e.intelligenceWake:
-			// The operator changed the polling interval; recompute deadlines
-			// immediately instead of sleeping on the previous cadence.
+			// Policy verification, mode change, or polling update requested
+			// immediate convergence; drop backoff wait and re-evaluate now.
 			if !timer.Stop() {
 				select {
 				case <-timer.C:
 				default:
 				}
 			}
+			enforcementRetryUTC = time.Time{}
+			feedRetryUTC = time.Time{}
 			continue
 		case <-timer.C:
 		}

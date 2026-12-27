@@ -3,11 +3,10 @@
 package witness
 
 import (
-	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"github.com/visiongaiatechnology/gedefense/windows/internal/pqc"
 	"net/netip"
 	"path/filepath"
 	"strings"
@@ -24,7 +23,7 @@ func TestNewSettingsNormalizes(t *testing.T) {
 	base64Pin := base64.StdEncoding.EncodeToString(rawPin)
 	settings, err := NewSettings(Settings{
 		Enabled: true, Endpoint: "https://witness.example.com", SPKIPin: base64Pin,
-		ReceiptPublicKey: provider.Ed25519PublicKey(), HostID: testHostID,
+		ReceiptPublicKey: provider.SigningPublicKey(), HostID: testHostID,
 		AgentVersion: testAgent, OutboxPath: filepath.Join(t.TempDir(), "outbox.enc"),
 	})
 	if err != nil {
@@ -41,7 +40,7 @@ func TestNewSettingsNormalizes(t *testing.T) {
 	}
 	summary := settings.String()
 	for _, secret := range []string{settings.Endpoint, settings.SPKIPin, settings.OutboxPath,
-		hex.EncodeToString(settings.ReceiptPublicKey)} {
+		hex.EncodeToString(settings.ReceiptPublicKey.Encode())} {
 		if secret != "" && strings.Contains(summary, secret) {
 			t.Fatalf("redacted String leaks %q", secret)
 		}
@@ -49,7 +48,7 @@ func TestNewSettingsNormalizes(t *testing.T) {
 }
 
 func TestSettingsValidateFailClosed(t *testing.T) {
-	publicKey, _, err := ed25519.GenerateKey(rand.Reader)
+	_, publicKey, err := pqc.GenerateKey()
 	if err != nil {
 		t.Fatalf("generate key: %v", err)
 	}
@@ -84,7 +83,6 @@ func TestSettingsValidateFailClosed(t *testing.T) {
 		{"missing pin", func(settings *Settings) { settings.SPKIPin = "" }},
 		{"bad pin", func(settings *Settings) { settings.SPKIPin = "abc" }},
 		{"missing receipt key", func(settings *Settings) { settings.ReceiptPublicKey = nil }},
-		{"short receipt key", func(settings *Settings) { settings.ReceiptPublicKey = ed25519.PublicKey("short") }},
 		{"missing outbox path", func(settings *Settings) { settings.OutboxPath = "" }},
 		{"relative outbox path", func(settings *Settings) { settings.OutboxPath = "outbox.enc" }},
 		{"non-canonical outbox path", func(settings *Settings) {

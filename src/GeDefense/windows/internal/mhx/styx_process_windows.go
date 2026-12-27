@@ -92,3 +92,11 @@ func (r *styxProcessResolver) Resolve(pid int) (string, string) {
 	}
 	return name, fullPath
 }
+
+func verifyStyxTrustedSystemBinary(path string) bool {
+	info, err := winapi.VerifyCodeSignature(path)
+	if err != nil || !info.Trusted {
+		return false
+	}
+	return info.Status == winapi.CodeSigEmbedded || info.Status == winapi.CodeSigCatalog
+}

@@ -115,6 +115,27 @@ func TestWFPInboundDirectionUsesRemoteSource(t *testing.T) {
 	}
 }
 
+func TestWFPInboundClosedPortZeroPIDAccepted(t *testing.T) {
+	fields := wfpFixtureFields(map[string]string{
+		"Direction":     "%%14592",
+		"ProcessID":     "0",
+		"Application":   "-",
+		"SourceAddress": "203.0.113.10",
+		"SourcePort":    "54321",
+		"DestAddress":   "203.0.113.60",
+		"DestPort":      "8080",
+	})
+	var cursor int64
+	output := make(chan wfpBlockEvent, 1)
+	if err := normalizeWFPRecord(context.Background(), wfpRecordFixture(8, time.Now().UTC(), fields), &cursor, output, make(chan time.Time, 2), time.Now()); err != nil {
+		t.Fatalf("inbound closed-port 5157 with PID=0 rejected: %v", err)
+	}
+	event := <-output
+	if event.Direction != "Inbound" || event.PID != 0 || event.RemoteIP != "203.0.113.10" || event.LocalPort != 8080 {
+		t.Fatalf("unexpected inbound closed-port event: %+v", event)
+	}
+}
+
 func TestWFPHexIdentifiersAreAccepted(t *testing.T) {
 	fields := wfpFixtureFields(map[string]string{
 		"ProcessID":  "0x1A4",

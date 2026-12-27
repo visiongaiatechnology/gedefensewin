@@ -8,13 +8,13 @@ import (
 
 func TestDefaultConfigPreservesHistoricalThresholds(t *testing.T) {
 	cfg := DefaultConfig()
-	if cfg.BurstWindowSeconds != 10 || cfg.MinEvents != 12 || cfg.MinDistinctPorts != 3 || cfg.AutoDisarmSeconds != 0 {
+	if cfg.BurstWindowSeconds != 30 || cfg.MinEvents != 4 || cfg.MinDistinctPorts != 4 || cfg.AutoDisarmSeconds != 0 {
 		t.Fatalf("default kinetic config changed: %+v", cfg)
 	}
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("default kinetic config rejected: %v", err)
 	}
-	if cfg.BurstWindow() != 10*time.Second || cfg.AutoDisarm() != 0 {
+	if cfg.BurstWindow() != 30*time.Second || cfg.AutoDisarm() != 0 {
 		t.Fatalf("duration projection changed: %+v", cfg)
 	}
 }

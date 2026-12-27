@@ -30,6 +30,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	platformatomic "github.com/visiongaiatechnology/gedefense/windows/internal/platform/atomic"
 	"io"
 	"os"
 	"path/filepath"
@@ -158,7 +159,7 @@ func writeFeedClockState(root string, key []byte, highWater time.Time) error {
 		return errors.New("feed clock state exceeds the file boundary")
 	}
 	path := feedClockPath(root)
-	if err := atomicWrite(path, append(raw, '\n')); err != nil {
+	if err := platformatomic.WriteFile(path, ".vgt-ti-*.tmp", append(raw, '\n')); err != nil {
 		return err
 	}
 	if _, err := secretfs.HardenFile(path); err != nil {

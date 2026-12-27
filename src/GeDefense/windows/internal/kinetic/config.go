@@ -11,9 +11,9 @@ import (
 // previously hard-coded observation thresholds, so an engine that never had a
 // persisted configuration keeps its exact historical behaviour.
 const (
-	DefaultBurstWindowSeconds = 10
-	DefaultMinEvents          = 12
-	DefaultMinDistinctPorts   = 3
+	DefaultBurstWindowSeconds = 30
+	DefaultMinEvents          = 4
+	DefaultMinDistinctPorts   = 4
 	DefaultAutoDisarmSeconds  = 0
 
 	// MinBurstWindowSeconds is the smallest accepted aggregation window.

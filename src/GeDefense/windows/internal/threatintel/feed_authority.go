@@ -3,7 +3,6 @@ package threatintel
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -11,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	platformatomic "github.com/visiongaiatechnology/gedefense/windows/internal/platform/atomic"
 	"io"
 	"os"
 	"path/filepath"
@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/visiongaiatechnology/gedefense/windows/internal/evidence/secretfs"
+	"github.com/visiongaiatechnology/gedefense/windows/internal/pqc"
 )
 
 // Signed feed authority (DP-FIND-002)
@@ -88,7 +89,7 @@ type feedAuthorityDocument struct {
 	KeyID            string                     `json:"keyId"`
 	GeneratedUTC     time.Time                  `json:"generatedUtc"`
 	Feeds            []FeedAuthorityAttestation `json:"feeds"`
-	SignatureEd25519 string                     `json:"signatureEd25519"`
+	SignatureMLDSA87 string                     `json:"signatureMLDSA87"`
 }
 
 type feedAuthorityMessage struct {
@@ -141,35 +142,138 @@ func EnsureHostFeedAuthority(root string) error {
 	if !filepath.IsAbs(root) {
 		return errors.New("threat intelligence root must be absolute")
 	}
-	seed, err := secretfs.LoadOrCreateRawKey(hostFeedAuthorityKeyPath(root), ed25519.SeedSize)
+	privateKey, publicKey, _, err := secretfs.LoadOrCreateMLDSA87(hostFeedAuthorityKeyPath(root))
 	if err != nil {
 		return fmt.Errorf("host feed authority seed: %w", err)
 	}
-	privateKey := ed25519.NewKeyFromSeed(seed)
-	publicKey := privateKey.Public().(ed25519.PublicKey)
+	defer privateKey.Zeroize()
 	keyringPath := feedAuthorityKeyringPath(root)
-	if _, statErr := os.Lstat(keyringPath); errors.Is(statErr, os.ErrNotExist) {
-		keyring := feedAuthorityKeyring{
-			SchemaVersion: feedAuthorityKeyringSchema,
-			Keys: []feedAuthorityKey{{
-				KeyID:           hostFeedAuthorityKeyID,
-				PublicKeyBase64: base64.RawStdEncoding.EncodeToString(publicKey),
-			}},
+	_, statErr := os.Lstat(keyringPath)
+	migrated := false
+	if statErr == nil {
+		legacy, legacyErr := isLegacyHostEd25519Keyring(keyringPath)
+		if legacyErr != nil || !legacy {
+			// External, multi-key, invalid, or already-ML-DSA-87 keyrings are
+			// never overwritten (fail-closed trust-anchor protection).
+			return nil
 		}
-		raw, marshalErr := json.Marshal(keyring)
-		if marshalErr != nil {
-			return marshalErr
+		if backupErr := backupLegacyFile(keyringPath, keyringPath+".ed25519-bak", false); backupErr != nil {
+			return fmt.Errorf("backup legacy host feed authority keyring: %w", backupErr)
 		}
-		if writeErr := atomicWrite(keyringPath, append(raw, '\n')); writeErr != nil {
-			return fmt.Errorf("host feed authority keyring: %w", writeErr)
+		migrated = true
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return fmt.Errorf("host feed authority keyring stat: %w", statErr)
+	}
+	if migrated {
+		docPath := feedAuthorityDocPath(root)
+		if isLegacyEd25519AuthorityDoc(docPath) {
+			if backupErr := backupLegacyFile(docPath, docPath+".ed25519-bak", true); backupErr != nil {
+				return fmt.Errorf("backup legacy feed authority document: %w", backupErr)
+			}
+		}
+	}
+	keyring := feedAuthorityKeyring{
+		SchemaVersion: feedAuthorityKeyringSchema,
+		Keys: []feedAuthorityKey{{
+			KeyID:           hostFeedAuthorityKeyID,
+			PublicKeyBase64: base64.RawStdEncoding.EncodeToString(publicKey.Encode()),
+		}},
+	}
+	raw, marshalErr := json.Marshal(keyring)
+	if marshalErr != nil {
+		return marshalErr
+	}
+	if writeErr := platformatomic.WriteFile(keyringPath, ".vgt-ti-*.tmp", append(raw, '\n')); writeErr != nil {
+		return fmt.Errorf("host feed authority keyring: %w", writeErr)
+	}
+	return nil
+}
+
+const legacyEd25519PublicKeySize = 32
+
+func isLegacyHostEd25519Keyring(path string) (bool, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return false, err
+	}
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Size() <= 0 || info.Size() > maximumFeedAuthorityKeyring {
+		return false, nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false, err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	var keyring feedAuthorityKeyring
+	if err := decoder.Decode(&keyring); err != nil {
+		return false, nil
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return false, nil
+	}
+	if keyring.SchemaVersion != feedAuthorityKeyringSchema || len(keyring.Keys) != 1 {
+		return false, nil
+	}
+	only := keyring.Keys[0]
+	if only.KeyID != hostFeedAuthorityKeyID {
+		return false, nil
+	}
+	pub, err := base64.RawStdEncoding.DecodeString(strings.TrimSpace(only.PublicKeyBase64))
+	if err != nil {
+		pub, err = base64.StdEncoding.DecodeString(strings.TrimSpace(only.PublicKeyBase64))
+	}
+	if err != nil || len(pub) != legacyEd25519PublicKeySize {
+		return false, nil
+	}
+	return true, nil
+}
+
+func isLegacyEd25519AuthorityDoc(path string) bool {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Size() <= 0 || info.Size() > maximumFeedAuthorityDocBytes {
+		return false
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	var doc struct {
+		SchemaVersion    int    `json:"schemaVersion"`
+		KeyID            string `json:"keyId"`
+		SignatureEd25519 string `json:"signatureEd25519"`
+		SignatureMLDSA87 string `json:"signatureMLDSA87"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return false
+	}
+	return doc.SchemaVersion == feedAuthoritySchemaVersion &&
+		doc.KeyID == hostFeedAuthorityKeyID &&
+		doc.SignatureEd25519 != "" &&
+		doc.SignatureMLDSA87 == ""
+}
+
+func backupLegacyFile(src, dst string, removeSource bool) error {
+	raw, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	if _, statErr := os.Lstat(dst); errors.Is(statErr, os.ErrNotExist) {
+		if err := platformatomic.WriteFile(dst, ".vgt-ti-bak-*.tmp", raw); err != nil {
+			return err
+		}
+	}
+	if removeSource {
+		if err := os.Remove(src); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
 		}
 	}
 	return nil
 }
 
-func loadHostFeedAuthorityKey(root string, pinnedKeys map[string]ed25519.PublicKey) ed25519.PrivateKey {
+func loadHostFeedAuthorityKey(root string, pinnedKeys map[string]*pqc.PublicKey) *pqc.PrivateKey {
 	pinnedPublic, ok := pinnedKeys[hostFeedAuthorityKeyID]
-	if !ok || len(pinnedPublic) != ed25519.PublicKeySize {
+	if !ok || pinnedPublic == nil {
 		return nil
 	}
 	path := hostFeedAuthorityKeyPath(root)
@@ -182,12 +286,21 @@ func loadHostFeedAuthorityKey(root string, pinnedKeys map[string]ed25519.PublicK
 		return nil
 	}
 	seed, decodeErr := base64.RawStdEncoding.DecodeString(strings.TrimSpace(string(raw)))
-	if decodeErr != nil || len(seed) != ed25519.SeedSize {
+	if decodeErr != nil || len(seed) != pqc.MLDSA87SeedSize {
 		return nil
 	}
-	privateKey := ed25519.NewKeyFromSeed(seed)
-	publicKey, _ := privateKey.Public().(ed25519.PublicKey)
-	if !bytes.Equal(publicKey, pinnedPublic) {
+	defer clear(seed)
+	privateKey, err := pqc.DecodePrivateKey(seed)
+	if err != nil {
+		return nil
+	}
+	publicKey, err := privateKey.PublicKey()
+	if err != nil {
+		privateKey.Zeroize()
+		return nil
+	}
+	if !bytes.Equal(publicKey.Encode(), pinnedPublic.Encode()) {
+		privateKey.Zeroize()
 		return nil
 	}
 	return privateKey
@@ -196,7 +309,7 @@ func loadHostFeedAuthorityKey(root string, pinnedKeys map[string]ed25519.PublicK
 // loadFeedAuthorityKeyring loads the pinned Ed25519 public keys. configured is
 // true whenever the trust-anchor file exists, even if it is invalid: a present
 // but broken anchor must fail closed instead of silently disabling verification.
-func loadFeedAuthorityKeyring(root string) (keys map[string]ed25519.PublicKey, configured bool, err error) {
+func loadFeedAuthorityKeyring(root string) (keys map[string]*pqc.PublicKey, configured bool, err error) {
 	path := feedAuthorityKeyringPath(root)
 	info, statErr := os.Lstat(path)
 	if errors.Is(statErr, os.ErrNotExist) {
@@ -227,7 +340,7 @@ func loadFeedAuthorityKeyring(root string) (keys map[string]ed25519.PublicKey, c
 	if keyring.SchemaVersion != feedAuthorityKeyringSchema || len(keyring.Keys) == 0 || len(keyring.Keys) > 8 {
 		return nil, true, errors.New("feed authority keyring metadata rejected")
 	}
-	keys = make(map[string]ed25519.PublicKey, len(keyring.Keys))
+	keys = make(map[string]*pqc.PublicKey, len(keyring.Keys))
 	for _, key := range keyring.Keys {
 		if key.KeyID == "" || len(key.KeyID) > 32 || strings.ContainsAny(key.KeyID, "\r\n\x00") {
 			return nil, true, errors.New("feed authority key identifier rejected")
@@ -236,13 +349,17 @@ func loadFeedAuthorityKeyring(root string) (keys map[string]ed25519.PublicKey, c
 		if decodeErr != nil {
 			publicKey, decodeErr = base64.StdEncoding.DecodeString(strings.TrimSpace(key.PublicKeyBase64))
 		}
-		if decodeErr != nil || len(publicKey) != ed25519.PublicKeySize {
+		if decodeErr != nil || len(publicKey) != pqc.MLDSA87PublicKeySize {
+			return nil, true, errors.New("feed authority public key rejected")
+		}
+		decodedPub, pubErr := pqc.DecodePublicKey(publicKey)
+		if pubErr != nil {
 			return nil, true, errors.New("feed authority public key rejected")
 		}
 		if _, duplicate := keys[key.KeyID]; duplicate {
 			return nil, true, errors.New("feed authority public key duplicated")
 		}
-		keys[key.KeyID] = ed25519.PublicKey(publicKey)
+		keys[key.KeyID] = decodedPub
 	}
 	return keys, true, nil
 }
@@ -313,7 +430,7 @@ func (m *Manager) hostAuthorityActive() bool {
 	}
 	m.authorityMu.RLock()
 	defer m.authorityMu.RUnlock()
-	return m.authorityConfigured && m.authorityError == "" && len(m.hostAuthorityKey) == ed25519.PrivateKeySize
+	return m.authorityConfigured && m.authorityError == "" && m.hostAuthorityKey != nil
 }
 
 // signAndPersistHostAuthority issues a monotonic Ed25519-signed authority
@@ -322,11 +439,8 @@ func (m *Manager) hostAuthorityActive() bool {
 // is inactive whenever an external authority is pinned.
 func (m *Manager) signAndPersistHostAuthority(generatedUTC time.Time, snapshots map[string]sourceSnapshot) (*feedAuthorityDocument, error) {
 	m.authorityMu.RLock()
-	active := m.authorityConfigured && m.authorityError == "" && len(m.hostAuthorityKey) == ed25519.PrivateKeySize
-	var privateKey ed25519.PrivateKey
-	if active {
-		privateKey = append(ed25519.PrivateKey(nil), m.hostAuthorityKey...)
-	}
+	active := m.authorityConfigured && m.authorityError == "" && m.hostAuthorityKey != nil
+	privateKey := m.hostAuthorityKey
 	state := m.authorityState
 	m.authorityMu.RUnlock()
 	if !active {
@@ -398,13 +512,16 @@ func (m *Manager) signAndPersistHostAuthority(generatedUTC time.Time, snapshots 
 		GeneratedUTC:  docGenerated,
 		Feeds:         attestations,
 	}
-	signature := ed25519.Sign(privateKey, feedAuthorityDocumentMessage(document))
-	document.SignatureEd25519 = hex.EncodeToString(signature)
+	signature, err := pqc.Sign(privateKey, "VGT-FEED-AUTHORITY-V1\n", feedAuthorityDocumentMessage(document))
+	if err != nil {
+		return nil, err
+	}
+	document.SignatureMLDSA87 = hex.EncodeToString(signature)
 	raw, err := json.Marshal(document)
 	if err != nil {
 		return nil, err
 	}
-	if err := atomicWrite(feedAuthorityDocPath(m.root), append(raw, '\n')); err != nil {
+	if err := platformatomic.WriteFile(feedAuthorityDocPath(m.root), ".vgt-ti-*.tmp", append(raw, '\n')); err != nil {
 		return nil, err
 	}
 	return &document, nil
@@ -434,7 +551,7 @@ func (m *Manager) persistFeedAuthorityState(state feedAuthorityState) error {
 	if err != nil {
 		return err
 	}
-	return atomicWrite(feedAuthorityStatePath(m.root), append(raw, '\n'))
+	return platformatomic.WriteFile(feedAuthorityStatePath(m.root), ".vgt-ti-*.tmp", append(raw, '\n'))
 }
 
 func feedAuthorityDocumentMessage(document feedAuthorityDocument) []byte {
@@ -456,21 +573,21 @@ func feedAuthorityDocumentMessage(document feedAuthorityDocument) []byte {
 // authorityMu (loadFeedAuthority replaces the map under a write lock and never
 // mutates a published map); the verification itself therefore never touches
 // Manager state and cannot race with a key-ring reload.
-func (m *Manager) verifyFeedAuthorityDocument(document *feedAuthorityDocument, keys map[string]ed25519.PublicKey) error {
+func (m *Manager) verifyFeedAuthorityDocument(document *feedAuthorityDocument, keys map[string]*pqc.PublicKey) error {
 	if document == nil {
 		return errors.New("signed feed authority document is missing")
 	}
 	if document.SchemaVersion != feedAuthoritySchemaVersion || document.Sequence == 0 ||
 		len(document.Feeds) == 0 || len(document.Feeds) > len(catalog) ||
-		document.GeneratedUTC.IsZero() || len(document.SignatureEd25519) != ed25519.SignatureSize*2 {
+		document.GeneratedUTC.IsZero() || len(document.SignatureMLDSA87) != pqc.MLDSA87SignatureSize*2 {
 		return errors.New("signed feed authority document metadata rejected")
 	}
-	signature, err := hex.DecodeString(document.SignatureEd25519)
-	if err != nil || len(signature) != ed25519.SignatureSize {
+	signature, err := hex.DecodeString(document.SignatureMLDSA87)
+	if err != nil || len(signature) != pqc.MLDSA87SignatureSize {
 		return errors.New("signed feed authority signature encoding rejected")
 	}
 	for _, key := range keys {
-		if ed25519.Verify(key, feedAuthorityDocumentMessage(*document), signature) {
+		if pqc.Verify(key, "VGT-FEED-AUTHORITY-V1\n", feedAuthorityDocumentMessage(*document), signature) == nil {
 			return nil
 		}
 	}

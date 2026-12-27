@@ -23,10 +23,10 @@ import (
 // one subscription handle, one unnamed signal event, bounded EvtNext batches
 // and bounded EvtRender buffers. Every handle is closed on every exit path.
 //
-// The allowlist is intentionally closed: only the two channels the product
+// The allowlist is intentionally closed: only the three channels the product
 // ships sensors for may be subscribed. Callers cannot open arbitrary channels,
 // so a compromised configuration path cannot turn this bridge into a generic
-// Security log reader.
+// event log reader.
 const (
 	eventLogBatchSize        = 64
 	eventLogRecordBufferSize = 16
@@ -70,6 +70,7 @@ type EventLogRecord struct {
 var eventLogChannelAllowlist = map[string]string{
 	"security": "Security",
 	"microsoft-windows-windows defender/operational": "Microsoft-Windows-Windows Defender/Operational",
+	"microsoft-windows-powershell/operational":       "Microsoft-Windows-PowerShell/Operational",
 }
 
 // StreamEventLog opens a native wevtapi pull subscription and streams rendered
@@ -205,6 +206,8 @@ type eventLogStream struct {
 	channel      string
 	subscription syscall.Handle
 	signal       Handle
+	renderBuf    []byte
+	utf16Buf     []uint16
 }
 
 func openEventLogStream(ctx context.Context, channel, query string, origin uint32, startAfterRecordID int64) (<-chan EventLogRecord, <-chan error, error) {
@@ -341,7 +344,7 @@ func (s *eventLogStream) drain(ctx context.Context, records chan<- EventLogRecor
 		for index := uint32(0); index < returned; index++ {
 			handle := handles[index]
 			handles[index] = 0
-			record, renderErr := renderEventLogRecord(handle, s.channel)
+			record, renderErr := s.renderEventLogRecord(handle, s.channel)
 			closeErr := closeEventLogHandle(handle)
 			if renderErr != nil {
 				closeEventLogHandles(handles, index+1, returned)
@@ -413,8 +416,9 @@ func closeEventLogHandles(handles []syscall.Handle, from, to uint32) {
 }
 
 // renderEventLogRecord queries the required buffer size first, enforces the
-// 1 MiB per-event cap and renders the record as UTF-8 XML.
-func renderEventLogRecord(handle syscall.Handle, channel string) (EventLogRecord, error) {
+// 1 MiB per-event cap and renders the record as UTF-8 XML. Buffers are reused
+// per stream to avoid steady-state GC churn.
+func (s *eventLogStream) renderEventLogRecord(handle syscall.Handle, channel string) (EventLogRecord, error) {
 	var used, propertyCount uint32
 	result, _, callErr := procEvtRender.Call(
 		0,
@@ -434,7 +438,10 @@ func renderEventLogRecord(handle syscall.Handle, channel string) (EventLogRecord
 	if used == 0 || used > maximumEventXMLBytes {
 		return EventLogRecord{}, errors.New("event log render size rejected")
 	}
-	buffer := make([]byte, used)
+	if cap(s.renderBuf) < int(used) {
+		s.renderBuf = make([]byte, used)
+	}
+	buffer := s.renderBuf[:used]
 	var rendered, renderedProperties uint32
 	result, _, callErr = procEvtRender.Call(
 		0,
@@ -454,9 +461,38 @@ func renderEventLogRecord(handle syscall.Handle, channel string) (EventLogRecord
 	if rendered == 0 || rendered > uint32(len(buffer)) {
 		return EventLogRecord{}, errors.New("event log render boundary rejected")
 	}
-	text, err := decodeEventLogUTF16LE(buffer[:rendered])
-	if err != nil {
-		return EventLogRecord{}, err
+	raw := buffer[:rendered]
+	if len(raw) == 0 || len(raw)%2 != 0 {
+		return EventLogRecord{}, errors.New("event log utf-16 boundary rejected")
+	}
+	neededUnits := len(raw) / 2
+	if cap(s.utf16Buf) < neededUnits {
+		s.utf16Buf = make([]uint16, neededUnits)
+	}
+	units := s.utf16Buf[:neededUnits]
+	for index := range units {
+		units[index] = binary.LittleEndian.Uint16(raw[index*2:])
+	}
+	if len(units) > 0 && units[0] == 0xFEFF {
+		units = units[1:]
+	}
+	for index, unit := range units {
+		if unit == 0 {
+			units = units[:index]
+			break
+		}
+	}
+	if len(units) == 0 {
+		return EventLogRecord{}, errors.New("event log xml rejected")
+	}
+	text := string(utf16.Decode(units))
+	if strings.TrimSpace(text) == "" {
+		return EventLogRecord{}, errors.New("event log xml rejected")
+	}
+	// Shrink buffers back down after an unusually large event.
+	if cap(s.renderBuf) > 128<<10 && used <= 32<<10 {
+		s.renderBuf = make([]byte, 0, 32<<10)
+		s.utf16Buf = make([]uint16, 0, 16<<10)
 	}
 	return parseEventLogRecordXML(channel, []byte(text))
 }

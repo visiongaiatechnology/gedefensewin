@@ -35,6 +35,7 @@ import {
   rollback,
   runXdr,
   scanIntegrity,
+  cancelIntegrity,
   setEvidencePage,
   setKineticMode,
   tickThreatIntelCountdown,
@@ -56,12 +57,18 @@ import {
 import {bindTitan, loadTitan} from './titan.js';
 import {bindSentinel, loadSentinel} from './sentinel.js';
 import {bindV6, loadV6} from './v6.js';
+import {bindGuardian, loadGuardian} from './guardian.js';
+import {bindAgentLease, loadAgentLease, tickAgentLeaseCountdowns} from './agent-lease.js';
+import {bindWaf, loadWaf} from './waf.js';
+import {bindPasswordAuth, loadPasswordPanel, prepareAuthDialog} from './password-auth.js';
+import {bindHome, loadHome} from './v7-home.js';
 import {initSetupWizard, openSetupWizard, downloadAgentsBlueprint} from './setup-wizard.js';
 import {locale} from './i18n.js';
 
-const pages=new Set(['overview','titan','sentinel','v6','protection','threat-intel','xdr','network','kinetic','integrity','hardening','audit','evidence','system']);
+const pages=new Set(['home','statistic','titan','sentinel','v6','protection','threat-intel','xdr','network','waf','kinetic','integrity','guardian','agent-lease','hardening','audit','evidence','system']);
 const pageMeta={
-  overview:{title:'Übersicht',subtitle:'Schutzlage, Telemetrie und Evidenz dieser Windows-Instanz.'},
+  home:{title:'Übersicht',subtitle:'Modulstatus, Schutzkette und offene Prüfpunkte auf einen Blick.'},
+  statistic:{title:'Statistic',subtitle:'Schutzindex, Bedrohungskarte, Echtzeit-Traffic und Korrelationen.'},
   titan:{title:'Titan Control Center',subtitle:'Sovereign Endpoint Integrity: Ingress, Autorisierung, Quarantäne und Beweise.'},
   sentinel:{title:'Sentinel // Killerdom',subtitle:'MHX 4.1 Killerdom-Engine, Paranoia Default-Deny, Lineage-Schutz & Ghost Mode Telemetriekappung.'},
   v6:{title:'V6 Sovereign',subtitle:'Anti-Spyware-Sensoren (BYOVD, Capabilities, Persistenz, LSASS), Evidenz-Witness und StyX Egress-Erkennung.'},
@@ -69,17 +76,20 @@ const pageMeta={
   'threat-intel':{title:'Threat Intelligence',subtitle:'Feeds, Synchronisationszyklus, Enforcement-Generation und geschützte Netze.'},
   xdr:{title:'MHX XDR',subtitle:'Prozess-, Defender- und Netzwerk-Korrelation mit überprüfbaren Antworten.'},
   network:{title:'Netzwerk',subtitle:'Remote-Ziel, Owning PID und Prozesskontext aus nativer Windows-Telemetrie.'},
+  waf:{title:'Windows L7 WAF',subtitle:'Killerdom-basierter HTTP/L7-Reverse-Proxy, OWASP-Regeln und Dry-Run-Inspector.'},
   kinetic:{title:'Kinetic Defense',subtitle:'Operator-gesteuerte Burst-Korrelation und persistierte Schwellen.'},
   integrity:{title:'Integrität',subtitle:'Atomare SHA-256-Baseline und erkannte Dateiveränderungen.'},
+  guardian:{title:'Guardian-App',subtitle:'Read-Only PQC-Statuszentrale für Handy & Desktop (TLS 1.3 ML-KEM + ML-DSA-87).'},
+  'agent-lease':{title:'KI-Freigaben',subtitle:'Befristete, ML-DSA-87-signierte 12h-Freigaben für Antigravity & DeepSeek (Zero-MCP).'},
   hardening:{title:'Härtung',subtitle:'Vollständiger Kontrollkatalog mit Live-Messung und idempotenter Anwendung.'},
   audit:{title:'SafetySys Audit',subtitle:'Read-only Windows-Baseline-Audit mit sofortigem Fortschritts-Feedback.'},
   evidence:{title:'Evidenz',subtitle:'HMAC-verkettete Ereignisse, serverseitig paginiert.'},
   system:{title:'System',subtitle:'Lokale GeDefense-Instanz, Bereitschaft und Plattformzustand.'},
 };
-const liveRefreshPages=new Set(['overview','titan','sentinel','v6','protection','xdr','network','kinetic','integrity','threat-intel','system']);
-const trafficPages=new Set(['overview']);
+const liveRefreshPages=new Set(['home','statistic','titan','sentinel','v6','protection','xdr','network','waf','kinetic','integrity','threat-intel','agent-lease','system']);
+const trafficPages=new Set(['statistic']);
 
-let active='overview';
+let active='home';
 let refreshBusy=false;
 let authenticated=false;
 let initialized=false;
@@ -96,8 +106,22 @@ function handleError(error){
   if(error?.status===401){
     clearOperatorToken();
     authenticated=false;
-    openDialog('authDialog');
+    void openAuthUnlock();
   }
+}
+
+async function openAuthUnlock(){
+  await prepareAuthDialog();
+  openDialog('authDialog');
+}
+
+async function finishUnlock(){
+  authenticated=true;
+  initWindowControls();
+  bindHealthRefreshButton();
+  void loadShellStatus();
+  void initializeStartup();
+  await activate(active,{silent:true});
 }
 
 function activePage(){
@@ -112,7 +136,8 @@ function setMobileNavigation(open){
 }
 
 async function loadPage(page){
-  if(page==='overview'||page==='system')return loadOverview();
+  if(page==='home')return loadHome();
+  if(page==='statistic'||page==='system'){await loadOverview();if(page==='system')await loadPasswordPanel();return;}
   if(page==='titan')return loadTitan();
   if(page==='sentinel')return loadSentinel();
   if(page==='v6')return loadV6();
@@ -120,8 +145,11 @@ async function loadPage(page){
   if(page==='threat-intel')return loadThreatIntel();
   if(page==='xdr')return loadXdr();
   if(page==='network')return loadNetwork();
+  if(page==='waf')return loadWaf();
   if(page==='kinetic')return loadKinetic();
   if(page==='integrity')return loadIntegrity();
+  if(page==='guardian')return loadGuardian();
+  if(page==='agent-lease')return loadAgentLease();
   if(page==='hardening')return loadHardening();
   if(page==='audit')return loadAudit(false);
   if(page==='evidence')return loadEvidence(0);
@@ -132,8 +160,10 @@ function updateNavigation(page){
   document.querySelectorAll('[data-view]').forEach(button=>{
     const current=button.dataset.view===page;
     button.classList.toggle('active',current);
-    if(current)button.setAttribute('aria-current','page');
-    else button.removeAttribute('aria-current');
+    if(current){
+      button.setAttribute('aria-current','page');
+      button.closest('.nav-group')?.classList.remove('is-collapsed');
+    }else button.removeAttribute('aria-current');
   });
 }
 
@@ -146,7 +176,8 @@ function focusViewHeading(){
 }
 
 async function activate(page,options={}){
-  active=pages.has(page)?page:'overview';
+  const normalized=page==='overview'?'statistic':page;
+  active=pages.has(normalized)?normalized:'home';
   document.querySelectorAll('[data-page]').forEach(section=>{
     const shown=section.dataset.page===active;
     section.hidden=!shown;
@@ -236,7 +267,7 @@ function bindStaticControls(){
   on('systemOpenSetupWizard','click',()=>{openSetupWizard()});
   on('systemAgentsBlueprint','click',()=>{void downloadAgentsBlueprint()});
 
-  on('authButton','click',()=>openDialog('authDialog'));
+  on('authButton','click',()=>{void openAuthUnlock()});
   on('logoutButton','click',async()=>{
     try{
       await logoutSession();
@@ -247,7 +278,7 @@ function bindStaticControls(){
     }finally{
       clearOperatorToken();
       authenticated=false;
-      openDialog('authDialog');
+      void openAuthUnlock();
     }
   });
   on('authSubmit','click',async event=>{
@@ -297,6 +328,7 @@ function bindStaticControls(){
   on('protectedNetworks','input',event=>{event.currentTarget.dataset.dirty='true'});
   on('updateProtectedNetworks','click',()=>{void updateProtectedNetworks().catch(handleError)});
   on('integrityToggle','click',()=>{void toggleIntegrity().catch(handleError)});
+  on('integrityCancel','click',()=>{void cancelIntegrity().catch(handleError)});
   on('integrityScan','click',()=>{void scanIntegrity().catch(handleError)});
   on('refreshHardening','click',()=>{void loadHardening().catch(handleError)});
   on('enforceBalanced','click',()=>confirmPolicyAction({
@@ -330,6 +362,16 @@ function bindStaticControls(){
   bindTitan();
   bindSentinel();
   bindV6();
+  bindGuardian();
+  bindAgentLease();
+  bindWaf();
+  bindPasswordAuth({
+    onUnlocked:async()=>{await finishUnlock();},
+    onLocked:async()=>{authenticated=false;await openAuthUnlock();},
+  });
+  bindHome({navigate:page=>{void activate(page)},openNotifications:()=>openNotificationCenter()});
+  initCollapsibleNavGroups();
+  initV7ThemeSwitcher();
   bindHealthRefreshButton();
 
   document.addEventListener('keydown',event=>{
@@ -353,6 +395,54 @@ function openKineticDialog(mode){
   const dialog=byId('kineticDialog');
   try{if(dialog&&!dialog.open)dialog.showModal()}catch{/* dialog unavailable */}
   reason?.focus();
+}
+
+function initCollapsibleNavGroups(){
+  document.querySelectorAll('#sidebar .nav-group').forEach(group=>{
+    const label=group.querySelector('.nav-label');
+    if(!label||group.querySelector('.nav-group-toggle'))return;
+    const itemsWrap=document.createElement('div');
+    itemsWrap.className='nav-group-items';
+    [...group.querySelectorAll(':scope > .nav')].forEach(btn=>itemsWrap.appendChild(btn));
+
+    const toggle=document.createElement('button');
+    toggle.type='button';
+    toggle.className='nav-group-toggle';
+    toggle.setAttribute('aria-expanded','true');
+    const txt=document.createElement('span');
+    txt.textContent=label.textContent;
+    const chev=document.createElement('span');
+    chev.className='nav-group-chevron';
+    chev.setAttribute('aria-hidden','true');
+    chev.textContent='▾';
+    toggle.append(txt,chev);
+    toggle.addEventListener('click',()=>{
+      const collapsed=group.classList.toggle('is-collapsed');
+      toggle.setAttribute('aria-expanded',String(!collapsed));
+    });
+    label.replaceWith(toggle);
+    group.appendChild(itemsWrap);
+  });
+}
+
+function initV7ThemeSwitcher(){
+  const select=byId('v7ThemeSelect');
+  const key='vgt.win.v7.theme';
+  const allowed=new Set(['obsidian-champagne','amethyst-sovereign','amethyst-velvet','classic-63']);
+  let saved='obsidian-champagne';
+  try{
+    const candidate=localStorage.getItem(key);
+    if(candidate&&allowed.has(candidate))saved=candidate;
+  }catch{/* storage unavailable */}
+  document.documentElement.dataset.vgtTheme=saved;
+  if(select){
+    select.value=saved;
+    select.addEventListener('change',()=>{
+      const next=allowed.has(select.value)?select.value:'obsidian-champagne';
+      document.documentElement.dataset.vgtTheme=next;
+      try{localStorage.setItem(key,next)}catch{/* ignore */}
+    });
+  }
 }
 
 function initSidebarKeyboardNavigation(){
@@ -380,7 +470,8 @@ function initSidebarKeyboardNavigation(){
 
 function initHashRouting(){
   globalThis.addEventListener('hashchange',()=>{
-    const target=location.hash.slice(1);
+    const raw=location.hash.slice(1);
+    const target=raw==='overview'?'statistic':raw;
     if(pages.has(target)&&target!==active)void activate(target);
   });
 }
@@ -390,7 +481,7 @@ function initHashRouting(){
 /* ------------------------------------------------------------------ */
 function startPolling(){
   globalThis.setInterval(()=>setText('clock',new Date().toLocaleTimeString(locale())),1000);
-  globalThis.setInterval(()=>{tickThreatIntelCountdown()},1000);
+  globalThis.setInterval(()=>{tickThreatIntelCountdown();tickAgentLeaseCountdowns()},1000);
 
   globalThis.setInterval(async()=>{
     if(document.hidden)return;
@@ -408,16 +499,19 @@ function startPolling(){
     refreshBusy=true;
     try{
       const page=activePage();
-      if(page==='overview'||page==='system')await loadOverview();
+      if(page==='home')await loadHome();
+      else if(page==='statistic'||page==='system')await loadOverview();
       else if(page==='titan')await loadTitan({refresh:true});
       else if(page==='sentinel')await loadSentinel({silent:true});
       else if(page==='v6')await loadV6({silent:true});
       else if(page==='protection')await loadProtection();
       else if(page==='xdr')await loadXdr({includeSettings:false});
       else if(page==='network')await loadNetwork();
+      else if(page==='waf')await loadWaf({silent:true});
       else if(page==='kinetic')await loadKinetic({includeSettings:false});
       else if(page==='integrity')await loadIntegrity();
       else if(page==='threat-intel')await loadThreatIntel({includeSettings:false});
+      else if(page==='agent-lease')await loadAgentLease({silent:true});
     }catch{
       /* Background refresh stays silent; explicit operator actions report errors. */
     }finally{
@@ -447,11 +541,12 @@ async function initialize(){
         await exchangeBrowserSession();
         authenticated=true;
       }catch{
-        openDialog('authDialog');
+        await openAuthUnlock();
       }
     }
   }
-  const requested=location.hash.slice(1);
+  const requestedRaw=location.hash.slice(1);
+  const requested=requestedRaw==='overview'?'statistic':requestedRaw;
   if(authenticated){
     initWindowControls();
     // First-run setup owns the first authenticated surface. It uses the same
@@ -460,15 +555,15 @@ async function initialize(){
     let setupPending=false;
     try{setupPending=await initSetupWizard();}catch(error){if(error?.status===401)openDialog('authDialog');}
     if(setupPending){
-      await activate(pages.has(requested)?requested:'overview',{silent:true,skipLoad:true});
+      await activate(pages.has(requested)?requested:'home',{silent:true,skipLoad:true});
       return;
     }
     void loadShellStatus();
     void initializeStartup();
-    await activate(pages.has(requested)?requested:'overview',{silent:true});
+    await activate(pages.has(requested)?requested:'home',{silent:true});
     void collectNotifications().catch(()=>{});
   }else{
-    await activate(pages.has(requested)?requested:'overview',{silent:true,skipLoad:true});
+    await activate(pages.has(requested)?requested:'home',{silent:true,skipLoad:true});
   }
 }
 

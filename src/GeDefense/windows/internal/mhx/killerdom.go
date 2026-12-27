@@ -47,6 +47,9 @@ var (
 
 	// KD-SIG-06: Credential Harvesting & LSASS Dumping
 	sigCredentialDump = regexp.MustCompile(`(?i)(?:minidumpwritedump|sekurlsa|lsass\.dmp|sam\.save|reg\s+save\s+hklm\\sam)`)
+
+	// KD-SIG-07: Persistence, LOLBAS Decode & AMSI Tamper Primitives
+	sigPersistenceEvasion = regexp.MustCompile(`(?i)(?:schtasks(?:\.exe)?\s+/create\b|(?:reg(?:\.exe)?\s+add|new-itemproperty|set-itemproperty)\b[^\r\n]{0,240}\\currentversion\\run(?:once)?\b|\\currentversion\\run(?:once)?\b[^\r\n]{0,240}(?:new-itemproperty|set-itemproperty)\b|\\clsid\\\{?[0-9a-f-]{8,}\}?\s*\\(?:inprocserver32|localserver32|treatas)\b|certutil(?:\.exe)?\s+[^\r\n]{0,120}(?:-decode|-decodehex|/decode|/decodehex)\b|\[ref\]\s*\.\s*assembly\s*\.\s*gettype\s*\([^\r\n]{0,120}amsi|amsiutils[^\r\n]{0,160}\[ref\]\s*\.\s*assembly\s*\.\s*gettype|\bamsiinitfailed\b)`)
 )
 
 var killerdomSignatures = []SignatureDef{
@@ -97,6 +100,14 @@ var killerdomSignatures = []SignatureDef{
 		Severity:    "CRITICAL",
 		Pattern:     sigCredentialDump.String(),
 		Compiled:    sigCredentialDump,
+	},
+	{
+		ID:          "KD-SIG-07",
+		Name:        "Persistenz, LOLBAS-Decode & AMSI-Tamper",
+		Description: "Erkennt schtasks /create, Run/RunOnce-Persistenz, COM-CLSID-Hijacking, certutil -decode sowie AMSI-Bypass-Reflexion",
+		Severity:    "HIGH",
+		Pattern:     sigPersistenceEvasion.String(),
+		Compiled:    sigPersistenceEvasion,
 	},
 }
 
@@ -202,7 +213,7 @@ func CheckLineageBreachEvent(event ProcessEvent) (bool, string) {
 		return false, ""
 	}
 	if event.OriginalImageName != "" && len(event.OriginalImageName) <= 260 &&
-		!strings.EqualFold(baseImage, event.OriginalImageName) {
+		!strings.EqualFold(baseImage, normalizeOriginalFilename(event.OriginalImageName)) {
 		return true, fmt.Sprintf("Critical Lineage Breach: %s has PE OriginalFilename %q (renamed system binary)", baseImage, event.OriginalImageName)
 	}
 	if breach, reason := CheckLineageBreach(image, parent); breach {
@@ -226,6 +237,17 @@ func CheckLineageBreachEvent(event ProcessEvent) (bool, string) {
 
 func looksLikeImagePath(value string) bool {
 	return strings.ContainsAny(value, `\/`)
+}
+
+// normalizeOriginalFilename strips Windows MUI resource suffixes (e.g.
+// "svchost.exe.mui" / "taskhostw.exe.mui") before comparing against the live
+// executable basename, avoiding false rename alerts on localized Windows builds.
+func normalizeOriginalFilename(value string) string {
+	name := filepath.Base(strings.TrimSpace(value))
+	if len(name) > 4 && strings.EqualFold(name[len(name)-4:], ".mui") {
+		return name[:len(name)-4]
+	}
+	return name
 }
 
 func isCanonicalSystemImage(imagePath string) bool {

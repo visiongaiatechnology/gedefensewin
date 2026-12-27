@@ -10,6 +10,7 @@ import {
   acknowledgeTitanEvent,
   acknowledgeTitanOpenFindings,
   addTitanDevelopmentRoot,
+  api,
   createTitanPermit,
   exportTitanEvidence,
   getTitanCheckpoints,
@@ -907,12 +908,41 @@ export function bindTitan(){
   byId('titanPermitCreate')?.addEventListener('click',()=>{void createPermit()});
   byId('titanDevRootAdd')?.addEventListener('click',()=>{void addDevelopmentRoot()});
   byId('titanAcknowledgeOpen')?.addEventListener('click',()=>{void acknowledgeVisibleFindings()});
+  byId('titanQuarantinePurgeTemp')?.addEventListener('click',()=>{void purgeStaleTempQuarantine()});
   byId('titanPolicyMode')?.addEventListener('change',()=>{state.policyDirty=true;syncAutoQuarantineState()});
   byId('titanAutoQuarantine')?.addEventListener('change',()=>{state.policyDirty=true});
   byId('titanEventList')?.addEventListener('click',event=>eventActionFrom(event.target));
   byId('titanQuarantineList')?.addEventListener('click',event=>eventActionFrom(event.target));
   byId('titanPermitsList')?.addEventListener('click',event=>eventActionFrom(event.target));
   byId('titanDevRootsList')?.addEventListener('click',event=>eventActionFrom(event.target));
+}
+
+async function purgeStaleTempQuarantine(){
+  const reason=await requestReason({
+    title:'Alte Temp-Quarantäne bereinigen',
+    text:'Entfernt dauerhaft verschlüsselte Quarantäne-Einträge aus %TEMP%, deren Originaldatei bereits fehlt und die älter als 30 Tage sind. Integritätsgesperrte Einträge bleiben unangetastet.',
+    label:'Begründung (mind. 8 Zeichen)',
+    confirmLabel:'Bereinigen',
+    tone:'danger',
+  });
+  if(!reason)return;
+  const button=byId('titanQuarantinePurgeTemp');
+  if(button)button.disabled=true;
+  try{
+    const result=await api('/api/v1/titan/quarantine/purge',{
+      method:'POST',
+      json:{olderThanDays:30,onlyTemp:true,reason,confirmation:'PURGE TITAN QUARANTINE'},
+    });
+    const purged=Number(result?.purged||0);
+    const bytes=Number(result?.bytesReclaimed||0);
+    toast(purged>0?`${formatNumber(purged)} Einträge entfernt (${formatBytes(bytes)} frei).`:'Keine berechtigten Einträge (>30 T., %TEMP%) gefunden.',purged>0?'good':'info');
+    await loadQuarantine({resetScroll:true});
+    await loadTitan({force:true});
+  }catch(error){
+    toast(`Bereinigung fehlgeschlagen: ${error?.message||error}`,'bad');
+  }finally{
+    if(button)button.disabled=false;
+  }
 }
 
 export { selectTab as selectTitanTab };

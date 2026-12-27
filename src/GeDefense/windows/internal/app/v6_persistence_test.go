@@ -166,6 +166,9 @@ func TestResolvePrintMonitorDriverPathAndUserCOMFiltering(t *testing.T) {
 	if !shouldReportUserCOMServer(0, "{GUID}", "LocalServer32", `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -enc AAAA`) {
 		t.Fatal("PowerShell LOLBin COM server must always be reported even if signed")
 	}
+	if !shouldReportUserCOMServer(0, "{GUID}", "InprocServer32", `C:\Windows\System32\kernel32.dll`) {
+		t.Fatal("Core OS DLL (kernel32.dll) registered under HKCU InprocServer32 MUST be reported as COM hijack even though Microsoft-signed")
+	}
 	if shouldReportUserCOMServer(0, "{GUID}", "InprocServer32", `C:\nonexistent-dir-vgt\notificationserver.dll`) {
 		t.Fatal("missing dangling COM binary path must not produce false positive")
 	}

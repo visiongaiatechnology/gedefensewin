@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	platformatomic "github.com/visiongaiatechnology/gedefense/windows/internal/platform/atomic"
 	"io"
 	"os"
 	"path/filepath"
@@ -541,7 +542,7 @@ func (e *Engine) SetPolicySettings(ctx context.Context, patch PolicySettingsPatc
 	if err != nil {
 		return e.PolicySettings(), err
 	}
-	if err := atomicWrite(e.policySettingsPath(), append(payload, '\n')); err != nil {
+	if err := platformatomic.WriteFile(e.policySettingsPath(), ".mhx-state-*.tmp", append(payload, '\n')); err != nil {
 		e.ledgerAppend("mhx.policy-settings", "settings-persist", "failed")
 		return e.PolicySettings(), fmt.Errorf("MHX settings persistence failed: %w", err)
 	}
@@ -551,7 +552,7 @@ func (e *Engine) SetPolicySettings(ctx context.Context, patch PolicySettingsPatc
 			// memory cannot disagree after a failed evidence commit.
 			previousPayload, marshalErr := json.Marshal(policyPersistedState{SchemaVersion: policySettingsSchemaVersion, AutoResponse: current.AutoResponse, Notifications: current.Notifications, UpdatedUTC: time.Now().UTC()})
 			if marshalErr == nil {
-				_ = atomicWrite(e.policySettingsPath(), append(previousPayload, '\n'))
+				_ = platformatomic.WriteFile(e.policySettingsPath(), ".mhx-state-*.tmp", append(previousPayload, '\n'))
 			}
 			return e.PolicySettings(), fmt.Errorf("MHX settings evidence commit failed: %w", err)
 		}

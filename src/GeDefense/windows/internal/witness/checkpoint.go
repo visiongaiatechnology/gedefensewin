@@ -22,7 +22,6 @@ package witness
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -31,6 +30,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/visiongaiatechnology/gedefense/windows/internal/pqc"
 	"io"
 	"time"
 )
@@ -45,7 +45,7 @@ const (
 	checkpointDomain = "VGT-GEDEFENSE-WITNESS-CHECKPOINT-V1\x00"
 
 	checkpointHashAlg      = "sha256"
-	checkpointSignatureAlg = "ed25519"
+	checkpointSignatureAlg = "ml-dsa-87"
 
 	// CheckpointMaxBytes bounds the document a decoder will even look at.
 	CheckpointMaxBytes = 64 << 10
@@ -56,7 +56,7 @@ const (
 	checkpointMinPlausibleYear      = 2000
 	checkpointMaxPlausibleYear      = 2100
 	checkpointTimestampLayout       = time.RFC3339
-	checkpointSignatureEncodedBytes = 86 // 64 raw bytes in unpadded base64url
+	checkpointSignatureEncodedBytes = 6170 // 4627 raw ML-DSA-87 bytes in unpadded base64url
 )
 
 // maxCounter bounds every counter to the integer range a JSON consumer can hold
@@ -182,8 +182,8 @@ func SignCheckpoint(checkpoint Checkpoint, signer KeyProvider) (Checkpoint, erro
 	if signer == nil {
 		return Checkpoint{}, fmt.Errorf("%w: key provider is not configured", ErrKeyProvider)
 	}
-	publicKey := signer.Ed25519PublicKey()
-	if len(publicKey) != ed25519.PublicKeySize {
+	publicKey := signer.SigningPublicKey()
+	if publicKey == nil {
 		return Checkpoint{}, fmt.Errorf("%w: signing public key is invalid", ErrKeyProvider)
 	}
 	fingerprint := PublicKeyFingerprint(publicKey)
@@ -201,7 +201,7 @@ func SignCheckpoint(checkpoint Checkpoint, signer KeyProvider) (Checkpoint, erro
 	if err != nil {
 		return Checkpoint{}, fmt.Errorf("witness checkpoint signing: %w", err)
 	}
-	if len(signature) != ed25519.SignatureSize {
+	if len(signature) != pqc.MLDSA87SignatureSize {
 		return Checkpoint{}, fmt.Errorf("%w: signer returned an invalid signature size", ErrCheckpointSignature)
 	}
 	checkpoint.CheckpointSHA256 = hex.EncodeToString(digest[:])
@@ -214,12 +214,12 @@ func SignCheckpoint(checkpoint Checkpoint, signer KeyProvider) (Checkpoint, erro
 
 // VerifyCheckpoint validates the checkpoint and verifies its Ed25519 signature
 // against the public key. The digest and fingerprint comparisons are constant
-// time; the signature is checked by ed25519.Verify.
-func VerifyCheckpoint(checkpoint Checkpoint, publicKey ed25519.PublicKey) error {
+// time; the signature is checked by pqc.Verify.
+func VerifyCheckpoint(checkpoint Checkpoint, publicKey *pqc.PublicKey) error {
 	if err := ValidateCheckpoint(checkpoint); err != nil {
 		return err
 	}
-	if len(publicKey) != ed25519.PublicKeySize {
+	if publicKey == nil {
 		return fmt.Errorf("%w: verification key is invalid", ErrCheckpointSignature)
 	}
 	fingerprint := PublicKeyFingerprint(publicKey)
@@ -238,10 +238,10 @@ func VerifyCheckpoint(checkpoint Checkpoint, publicKey ed25519.PublicKey) error 
 		return fmt.Errorf("%w: checkpoint digest does not match its body", ErrCheckpointSignature)
 	}
 	signature, err := base64.RawURLEncoding.DecodeString(checkpoint.Signature)
-	if err != nil || len(signature) != ed25519.SignatureSize {
+	if err != nil || len(signature) != pqc.MLDSA87SignatureSize {
 		return fmt.Errorf("%w: checkpoint signature is not canonical", ErrCheckpointSignature)
 	}
-	if !ed25519.Verify(publicKey, digest[:], signature) {
+	if pqc.Verify(publicKey, "VGT-WITNESS-CHECKPOINT-V1\n", digest[:], signature) != nil {
 		return fmt.Errorf("%w: checkpoint signature does not verify", ErrCheckpointSignature)
 	}
 	return nil
@@ -309,7 +309,7 @@ func ValidateCheckpoint(checkpoint Checkpoint) error {
 		return fmt.Errorf("%w: checkpoint_sha256 is not a SHA-256 digest", ErrCheckpointInvalid)
 	}
 	if len(checkpoint.Signature) != checkpointSignatureEncodedBytes {
-		return fmt.Errorf("%w: signature is not a canonical base64url Ed25519 signature", ErrCheckpointInvalid)
+		return fmt.Errorf("%w: signature is not a canonical base64url ML-DSA-87 signature", ErrCheckpointInvalid)
 	}
 	digest, err := ComputeCheckpointDigest(checkpoint)
 	if err != nil {
@@ -320,9 +320,9 @@ func ValidateCheckpoint(checkpoint Checkpoint) error {
 		return fmt.Errorf("%w: checkpoint_sha256 does not match the canonical body", ErrCheckpointInvalid)
 	}
 	signature, err := base64.RawURLEncoding.DecodeString(checkpoint.Signature)
-	if err != nil || len(signature) != ed25519.SignatureSize ||
+	if err != nil || len(signature) != pqc.MLDSA87SignatureSize ||
 		base64.RawURLEncoding.EncodeToString(signature) != checkpoint.Signature {
-		return fmt.Errorf("%w: signature is not a canonical base64url Ed25519 signature", ErrCheckpointInvalid)
+		return fmt.Errorf("%w: signature is not a canonical base64url ML-DSA-87 signature", ErrCheckpointInvalid)
 	}
 	return nil
 }

@@ -4,7 +4,6 @@ package evidence
 import (
 	"bufio"
 	"bytes"
-	"crypto/ed25519"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -21,6 +20,7 @@ import (
 	"time"
 
 	"github.com/visiongaiatechnology/gedefense/windows/internal/evidence/secretfs"
+	"github.com/visiongaiatechnology/gedefense/windows/internal/pqc"
 )
 
 const (
@@ -30,7 +30,8 @@ const (
 	maxLedgerSnapshotLimit             = 500
 	maxLedgerPageOffset                = 50_000
 	maxRetainedArchives                = 4
-	maxCheckpointEntriesInMemory       = 8192
+	maxCheckpointEntriesInMemory       = 64
+	maxCheckpointFileEntries           = 16384
 	maxCheckpointFileBytes       int64 = 4 << 20
 	ledgerHMACKeyBytes                 = 32
 	checkpointKindTip                  = "TIP"
@@ -96,7 +97,8 @@ type Ledger struct {
 	// window, never to the absolute chain length.
 	retainedFromSequence uint64
 
-	signingKey          ed25519.PrivateKey
+	signingKey          *pqc.PrivateKey
+	signingPubKey       *pqc.PublicKey
 	signingPublicSHA256 string
 	checkpointPath      string
 	checkpointFileBytes int64
@@ -184,7 +186,7 @@ func prepareLedger(path, keyPath string, options Options) (*Ledger, func(), erro
 	// DP-FIND-001 separation: even when the installer's data-root grant is
 	// operator-readable, the key directory and its files carry their own
 	// SYSTEM/Administrators-only DACL.
-	signingKey, _, fingerprint, err := secretfs.LoadOrCreateEd25519Seed(filepath.Join(directory, "keys", "evidence-signing.key"))
+	signingKey, signingPubKey, fingerprint, err := secretfs.LoadOrCreateMLDSA87(filepath.Join(directory, "keys", "evidence-signing.mldsa87.key"))
 	if err != nil {
 		release()
 		return nil, nil, err
@@ -194,6 +196,7 @@ func prepareLedger(path, keyPath string, options Options) (*Ledger, func(), erro
 		dir:                 directory,
 		key:                 key,
 		signingKey:          signingKey,
+		signingPubKey:       signingPubKey,
 		signingPublicSHA256: fingerprint,
 		checkpointPath:      filepath.Clean(path) + ".checkpoints.jsonl",
 		keyRestriction:      keyRestriction,
@@ -939,7 +942,7 @@ func (l *Ledger) loadCheckpoints() {
 			continue
 		}
 		count++
-		if count > maxCheckpointEntriesInMemory*2 {
+		if count > maxCheckpointFileEntries {
 			if quarantineErr := l.quarantineCheckpointStore("checkpoint count boundary exceeded"); quarantineErr != nil {
 				l.lastError = quarantineErr
 			}
@@ -966,14 +969,35 @@ func (l *Ledger) loadCheckpoints() {
 		}
 		return
 	}
-	if len(checkpoints) > maxCheckpointEntriesInMemory {
-		checkpoints = checkpoints[len(checkpoints)-maxCheckpointEntriesInMemory:]
-	}
+	checkpoints = trimCheckpointsForMemory(checkpoints, maxCheckpointEntriesInMemory)
 	if len(checkpoints) == 0 {
 		l.checkpointProblem = "the checkpoint store contains no intact signed checkpoint"
 	}
 	l.checkpoints = checkpoints
 	l.checkpointFileBytes = info.Size()
+}
+
+// trimCheckpointsForMemory retains all archive/retention checkpoints (bounded
+// by maxRetainedArchives) plus the newest maxTips tip checkpoints so large
+// ML-DSA-87 signatures never accumulate tens of MiB on the Go heap.
+func trimCheckpointsForMemory(entries []checkpointRecord, maxTips int) []checkpointRecord {
+	if len(entries) <= maxTips {
+		return entries
+	}
+	out := make([]checkpointRecord, 0, maxTips+16)
+	tips := make([]checkpointRecord, 0, maxTips)
+	for _, entry := range entries {
+		if entry.Kind != checkpointKindTip {
+			out = append(out, entry)
+			continue
+		}
+		tips = append(tips, entry)
+	}
+	if len(tips) > maxTips {
+		tips = tips[len(tips)-maxTips:]
+	}
+	out = append(out, tips...)
+	return out
 }
 
 // quarantineCheckpointStore preserves a damaged checkpoint store unchanged for
@@ -999,7 +1023,11 @@ func (l *Ledger) appendCheckpointLocked(partial checkpointRecord) error {
 	checkpoint.SchemaVersion = ledgerSchemaVersion
 	checkpoint.CreatedUTC = time.Now().UTC()
 	checkpoint.PublicKeySHA256 = l.signingPublicSHA256
-	checkpoint.Signature = hex.EncodeToString(ed25519.Sign(l.signingKey, checkpointMessage(checkpoint)))
+	sig, err := pqc.Sign(l.signingKey, "VGT-EVIDENCE-CHECKPOINT-V1\n", checkpointMessage(checkpoint))
+	if err != nil {
+		return err
+	}
+	checkpoint.Signature = hex.EncodeToString(sig)
 	line, err := json.Marshal(checkpoint)
 	if err != nil {
 		return err
@@ -1029,9 +1057,8 @@ func (l *Ledger) appendCheckpointLocked(partial checkpointRecord) error {
 	}
 	l.checkpointFileBytes += int64(len(line)) + 1
 	l.checkpoints = append(l.checkpoints, checkpoint)
-	if len(l.checkpoints) > maxCheckpointEntriesInMemory {
-		copy(l.checkpoints, l.checkpoints[len(l.checkpoints)-maxCheckpointEntriesInMemory:])
-		l.checkpoints = l.checkpoints[:maxCheckpointEntriesInMemory]
+	if len(l.checkpoints) > maxCheckpointEntriesInMemory+16 {
+		l.checkpoints = trimCheckpointsForMemory(l.checkpoints, maxCheckpointEntriesInMemory)
 	}
 	// Publish the new signed tip to the external witness after the checkpoint
 	// itself is durable. A failed witness write degrades the independent anchor
@@ -1093,7 +1120,7 @@ func decodeCheckpoint(raw []byte) (checkpointRecord, error) {
 		return checkpointRecord{}, errors.New("evidence checkpoint trailing data rejected")
 	}
 	if checkpoint.SchemaVersion != ledgerSchemaVersion || checkpoint.Sequence == 0 || len(checkpoint.LastMAC) != 64 ||
-		len(checkpoint.PublicKeySHA256) != 64 || len(checkpoint.Signature) != ed25519.SignatureSize*2 {
+		len(checkpoint.PublicKeySHA256) != 64 || len(checkpoint.Signature) != pqc.MLDSA87SignatureSize*2 {
 		return checkpointRecord{}, errors.New("evidence checkpoint metadata rejected")
 	}
 	switch checkpoint.Kind {
@@ -1125,11 +1152,10 @@ func (l *Ledger) authenticateCheckpoint(checkpoint checkpointRecord) error {
 		return errors.New("evidence checkpoint public key rejected")
 	}
 	signature, err := hex.DecodeString(checkpoint.Signature)
-	if err != nil || len(signature) != ed25519.SignatureSize {
+	if err != nil || len(signature) != pqc.MLDSA87SignatureSize {
 		return errors.New("evidence checkpoint signature encoding rejected")
 	}
-	publicKey := l.signingKey.Public().(ed25519.PublicKey)
-	if !ed25519.Verify(publicKey, checkpointMessage(checkpoint), signature) {
+	if pqc.Verify(l.signingPubKey, "VGT-EVIDENCE-CHECKPOINT-V1\n", checkpointMessage(checkpoint), signature) != nil {
 		return errors.New("evidence checkpoint signature invalid")
 	}
 	return nil

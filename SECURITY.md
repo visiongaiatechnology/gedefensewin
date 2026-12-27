@@ -4,12 +4,11 @@
 
 | Version | Sicherheitsupdates |
 |---|---|
-| 6.3.x (Public Beta) | Ja |
-| 6.1.x – 6.2.x (Public Beta) | Nur kritische Sicherheitskorrekturen |
-| 5.0.x – 5.2.x | Nein (abgelöst durch 6.x) |
-| kleiner als 5.0 | Nein |
+| 7.0.0 (Titan CE · Public Beta) | Ja |
+| 6.3.0 (Public Beta) | Nur kritische Sicherheitskorrekturen bis 7.0.0 stabilisiert ist |
+| kleiner als 6.3.0 | Nein |
 
-Die Beta-Versionen können Fehler einschließlich Sicherheitsdefekten enthalten; wir bearbeiten reproduzierbare Meldungen priorisiert. Der aktuelle Sicherheits- und Trust-Stand ist in [README.md](README.md#verification-and-trust) beschrieben. Eine öffentliche Vertrauensstellung (CA/RFC 3161/CRL/OCSP), Feed-Signaturschlüssel und ein extern verankerter Anti-Rollback-Kanal sind ausdrücklich externe Blocker und werden nicht als bestanden gezählt.
+Die Beta-Versionen sind **nicht extern auditiert** und können Fehler einschließlich Sicherheitsdefekten enthalten; wir bearbeiten reproduzierbare Meldungen priorisiert. Der aktuelle Sicherheits-, Signatur- und Trust-Stand (einschließlich lokal selbstsignierter Beta-Installer ohne öffentliche CA-Vertrauensstellung) ist in [README.md](README.md#supply-chain-and-release-integrity) beschrieben. Eine öffentliche Vertrauensstellung (CA/RFC 3161/CRL/OCSP), Feed-Signaturschlüssel und ein extern verankerter Anti-Rollback-Kanal sind ausdrücklich externe Blocker und werden nicht als bestanden gezählt.
 
 ## Vertrauliche Meldung
 
@@ -35,7 +34,7 @@ Eine Meldung sollte enthalten:
 
 ## Geltungsbereich
 
-Im Scope liegen Dienst, Loopback-API, Bootstrap, Security Center, Tray, Installer, MHX, Integrity, Hardening, SafetySys, Evidenzkette und Update-/Feed-Validierung.
+Im Scope liegen Dienst, Loopback-API, Bootstrap, Security Center, Tray, Installer, MHX, AMSI-Provider, Windows L7 WAF, Kinetic Defense, StyX, Guardian PQC-Sender, 12-Stunden-Agent-Leases, Integrity, Hardening, SafetySys, Evidenzkette und Update-/Feed-Validierung.
 
 Nicht im Scope liegen Schwachstellen in unveränderten Microsoft-Komponenten oder Drittanbieter-Abhängigkeiten; entsprechende Meldungen werden an den jeweiligen Upstream weitergeleitet.
 

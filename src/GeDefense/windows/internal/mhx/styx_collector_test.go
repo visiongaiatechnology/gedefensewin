@@ -388,3 +388,56 @@ func TestStyxCollectorUsesInjectedClock(t *testing.T) {
 		t.Fatalf("status last poll = %v, want %v", status.LastPollUTC, fixed)
 	}
 }
+
+func TestStyxCollectorTagsInboundListenerPerPID(t *testing.T) {
+	source := &fakeStyxSource{
+		connections: []winapi.TCPConnection{
+			{PID: 500, State: winapi.TCPStateListen, LocalAddr: netip.MustParseAddr("0.0.0.0"), LocalPort: 22, RemoteAddr: netip.MustParseAddr("0.0.0.0"), RemotePort: 0},
+			{PID: 500, State: winapi.TCPStateEstablished, LocalAddr: netip.MustParseAddr("10.0.2.15"), LocalPort: 22, RemoteAddr: netip.MustParseAddr("10.0.2.2"), RemotePort: 54321},
+			// Different PID sharing the same port number must NOT be marked inbound.
+			{PID: 999, State: winapi.TCPStateEstablished, LocalAddr: netip.MustParseAddr("10.0.2.15"), LocalPort: 22, RemoteAddr: netip.MustParseAddr("203.0.113.9"), RemotePort: 443},
+		},
+	}
+	source.setStats(54321, 500, 100)
+	source.setStats(443, 500, 100)
+	collector := NewStyxCollector(StyxCollectorConfig{Source: source})
+	samples, err := collector.Poll(context.Background())
+	if err != nil {
+		t.Fatalf("poll: %v", err)
+	}
+	if len(samples) != 2 {
+		t.Fatalf("got %d samples, want 2: %+v", len(samples), samples)
+	}
+	if !samples[0].Inbound {
+		t.Fatalf("expected sshd accepted connection (PID 500, LocalPort 22) to be tagged Inbound")
+	}
+	if samples[1].Inbound {
+		t.Fatalf("cross-PID connection (PID 999) MUST NOT inherit listener exemption from PID 500")
+	}
+}
+
+func TestStyxBeaconSuppressesInboundBeaconKeepsExfil(t *testing.T) {
+	engine, clock := newStatusTestEngine(t, true, true, nil)
+	for i := 0; i < 14; i++ {
+		clock.Advance(60 * time.Second)
+		sample := periodicSample(500, 1024)
+		sample.Inbound = true
+		sample.LocalPort = 22
+		sample.Timestamp = clock.Now()
+		if inc, emitted := engine.Observe(sample); emitted {
+			t.Fatalf("unexpected inbound beacon/direct-IP incident: %+v", inc)
+		}
+	}
+	// Massive asymmetric exfiltration over an inbound socket MUST still alert.
+	clock.Advance(10 * time.Second)
+	exfil := periodicSample(500, 64<<20)
+	exfil.Inbound = true
+	exfil.LocalPort = 22
+	exfil.RxBytes = 100
+	exfil.RxObservationAvailable = true
+	exfil.Timestamp = clock.Now()
+	inc, emitted := engine.Observe(exfil)
+	if !emitted || inc.Category != StyxCategoryExfiltration {
+		t.Fatalf("expected EXFIL_ASYMMETRY on inbound bind-shell exfil, got emitted=%v inc=%+v", emitted, inc)
+	}
+}

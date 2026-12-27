@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	platformatomic "github.com/visiongaiatechnology/gedefense/windows/internal/platform/atomic"
 	"io"
 	"os"
 	"path/filepath"
@@ -201,7 +202,7 @@ func (e *Engine) writeKineticState(desiredArmed bool) error {
 	if err != nil {
 		return err
 	}
-	return atomicWrite(e.kineticStatePath(), append(payload, '\n'))
+	return platformatomic.WriteFile(e.kineticStatePath(), ".mhx-state-*.tmp", append(payload, '\n'))
 }
 
 func (e *Engine) ledgerAppend(kind, action, result string) {

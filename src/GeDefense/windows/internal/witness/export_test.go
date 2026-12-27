@@ -4,12 +4,11 @@ package witness
 
 import (
 	"bytes"
-	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/visiongaiatechnology/gedefense/windows/internal/pqc"
 	"strings"
 	"testing"
 	"time"
@@ -44,7 +43,7 @@ func TestExportTokenRoundTrip(t *testing.T) {
 	if token != again {
 		t.Fatal("export is not deterministic")
 	}
-	payload, err := ImportToken(token, provider.Ed25519PublicKey())
+	payload, err := ImportToken(token, provider.SigningPublicKey())
 	if err != nil {
 		t.Fatalf("ImportToken: %v", err)
 	}
@@ -57,7 +56,7 @@ func TestExportTokenRoundTrip(t *testing.T) {
 	if len(payload.Checkpoints) != 1 || payload.Checkpoints[0].CheckpointID != checkpoint.CheckpointID {
 		t.Fatal("payload checkpoint does not round trip")
 	}
-	if err := VerifyCheckpoint(payload.Checkpoints[0], provider.Ed25519PublicKey()); err != nil {
+	if err := VerifyCheckpoint(payload.Checkpoints[0], provider.SigningPublicKey()); err != nil {
 		t.Fatalf("imported checkpoint does not verify: %v", err)
 	}
 }
@@ -69,7 +68,10 @@ func TestExportTokenCarriesNoPrivateKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExportToken: %v", err)
 	}
-	seed := privateKey.Seed()
+	seed, err := privateKey.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, representation := range []string{
 		hex.EncodeToString(seed),
 		base64.RawURLEncoding.EncodeToString(seed),
@@ -117,7 +119,7 @@ func TestImportTokenRejections(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode valid token: %v", err)
 	}
-	otherPublic, _, err := ed25519.GenerateKey(rand.Reader)
+	_, otherPublic, err := pqc.GenerateKey()
 	if err != nil {
 		t.Fatalf("generate foreign key: %v", err)
 	}
@@ -149,18 +151,18 @@ func TestImportTokenRejections(t *testing.T) {
 	cases := []struct {
 		name  string
 		token string
-		key   ed25519.PublicKey
+		key   *pqc.PublicKey
 		want  error
 	}{
-		{"empty", "", provider.Ed25519PublicKey(), ErrExportInvalid},
-		{"oversized", strings.Repeat("a", ExportMaxTokenBytes+1), provider.Ed25519PublicKey(), ErrExportTooLarge},
-		{"wrong prefix", "vgtw2:" + strings.TrimPrefix(validToken, ExportTokenPrefix), provider.Ed25519PublicKey(), ErrExportInvalid},
-		{"bad base64", ExportTokenPrefix + "***", provider.Ed25519PublicKey(), ErrExportInvalid},
-		{"padded base64", validToken + "=", provider.Ed25519PublicKey(), ErrExportInvalid},
-		{"unknown field", encodeExportTokenRaw(t, unknownField), provider.Ed25519PublicKey(), ErrExportInvalid},
-		{"bad schema", encodeExportTokenRaw(t, badSchema), provider.Ed25519PublicKey(), ErrExportInvalid},
-		{"bad batch digest", encodeExportTokenRaw(t, zeroBatch), provider.Ed25519PublicKey(), ErrExportInvalid},
-		{"empty batch", encodeExportTokenRaw(t, emptyBatch), provider.Ed25519PublicKey(), ErrExportInvalid},
+		{"empty", "", provider.SigningPublicKey(), ErrExportInvalid},
+		{"oversized", strings.Repeat("a", ExportMaxTokenBytes+1), provider.SigningPublicKey(), ErrExportTooLarge},
+		{"wrong prefix", "vgtw2:" + strings.TrimPrefix(validToken, ExportTokenPrefix), provider.SigningPublicKey(), ErrExportInvalid},
+		{"bad base64", ExportTokenPrefix + "***", provider.SigningPublicKey(), ErrExportInvalid},
+		{"padded base64", validToken + "=", provider.SigningPublicKey(), ErrExportInvalid},
+		{"unknown field", encodeExportTokenRaw(t, unknownField), provider.SigningPublicKey(), ErrExportInvalid},
+		{"bad schema", encodeExportTokenRaw(t, badSchema), provider.SigningPublicKey(), ErrExportInvalid},
+		{"bad batch digest", encodeExportTokenRaw(t, zeroBatch), provider.SigningPublicKey(), ErrExportInvalid},
+		{"empty batch", encodeExportTokenRaw(t, emptyBatch), provider.SigningPublicKey(), ErrExportInvalid},
 		{"wrong verification key", validToken, otherPublic, ErrExportInvalid},
 		{"invalid verification key", validToken, nil, ErrExportInvalid},
 	}
@@ -192,7 +194,7 @@ func TestImportTokenRejectsOversizedBatch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("encode payload: %v", err)
 	}
-	if _, err := ImportToken(encodeExportTokenRaw(t, raw), provider.Ed25519PublicKey()); !errors.Is(err, ErrExportTooLarge) {
+	if _, err := ImportToken(encodeExportTokenRaw(t, raw), provider.SigningPublicKey()); !errors.Is(err, ErrExportTooLarge) {
 		t.Fatalf("oversized batch error is %v, want ErrExportTooLarge", err)
 	}
 }

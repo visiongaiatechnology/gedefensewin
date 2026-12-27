@@ -150,10 +150,18 @@ function Get-VgtAudit {
     $tpmHasState = [bool]($tpm -and $tpm.PSObject.Properties['TpmPresent'] -and $tpm.PSObject.Properties['TpmReady'])
     $asrIds = @($mpPreference.AttackSurfaceReductionRules_Ids)
     $asrActions = @($mpPreference.AttackSurfaceReductionRules_Actions)
+    $productName = [string]$windowsVersion.ProductName
+    $buildNumber = 0
+    if ([int]::TryParse([string]$windowsVersion.CurrentBuild, [ref]$buildNumber) -and
+        $buildNumber -ge 22000 -and
+        $productName -match '^Windows 10 ' -and
+        $productName -notmatch 'Server') {
+        $productName = $productName -replace '^Windows 10 ', 'Windows 11 '
+    }
     [ordered]@{
         TimestampUtc = [DateTime]::UtcNow.ToString('o')
         ComputerName = $env:COMPUTERNAME
-        WindowsProductName = [string]$windowsVersion.ProductName
+        WindowsProductName = $productName
         WindowsEditionId = [string]$windowsVersion.EditionID
         WindowsDisplayVersion = [string]$windowsVersion.DisplayVersion
         WindowsBuild = '{0}.{1}' -f $windowsVersion.CurrentBuild,$windowsVersion.UBR

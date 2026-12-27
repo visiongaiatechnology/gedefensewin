@@ -82,15 +82,15 @@ func (e *StyxBeaconEngine) Snapshot() StyxBeaconSnapshot {
 		Mode:           e.settings.EffectiveMode(),
 		DNSObservation: "unknown",
 		RxObservation:  "unknown",
-		Flows:          e.flows.len(),
+		Flows:          e.flows.Len(),
 		Events:         e.events,
 		Incidents:      e.emittedIncidents,
 		Suppressed:     e.suppressed,
 		Dropped:        e.dropped,
-		Evicted:        e.flows.evicted,
+		Evicted:        e.flows.Evicted(),
 		Overflows:      e.overflowRecords,
 		Degraded:       e.degraded,
-		Top:            e.flows.top(styxStatusTopFlows),
+		Top:            e.flows.Top(styxStatusTopFlows),
 	}
 	if e.dnsObservation {
 		snapshot.DNSObservation = "known"
@@ -119,8 +119,8 @@ func (e *StyxBeaconEngine) Status() StyxStatus {
 		Enforcing:                  e.settings.IsEnforcing(),
 		SensorState:                e.sensorStateLocked(),
 		Capability:                 "missing",
-		FlowsTracked:               e.flows.len(),
-		FlowsEvicted:               e.flows.evicted,
+		FlowsTracked:               e.flows.Len(),
+		FlowsEvicted:               e.flows.Evicted(),
 		EventsTotal:                e.events,
 		IncidentTotal:              e.emittedIncidents,
 		SuppressedTotal:            e.suppressed,
@@ -130,7 +130,7 @@ func (e *StyxBeaconEngine) Status() StyxStatus {
 		RxObservationAvailable:     e.rxObservation,
 		DNSObservationAvailable:    e.dnsObservation,
 		CanaryCorrelationAvailable: e.canary != nil,
-		Top:                        e.flows.top(styxStatusTopFlows),
+		Top:                        e.flows.Top(styxStatusTopFlows),
 	}
 	if e.flowCapability {
 		status.Capability = "known"
@@ -205,7 +205,7 @@ func (e *StyxBeaconEngine) buildIncidentLocked(aggregate *FlowAggregate, now tim
 		process = "unknown"
 	}
 	signals := append([]string(nil), aggregate.LastSignals...)
-	rules := append([]string(nil), aggregate.lastRules...)
+	rules := append([]string(nil), aggregate.LastRules...)
 	severity := SeverityHigh
 	if aggregate.LastScore >= 250 {
 		severity = SeverityCritical
@@ -227,11 +227,11 @@ func (e *StyxBeaconEngine) buildIncidentLocked(aggregate *FlowAggregate, now tim
 		ProcessPath:      aggregate.ProcessPath,
 		LocalPort:        aggregate.LocalPort,
 		Remote:           key.Remote(),
-		EventType:        aggregate.lastEvent,
-		Category:         aggregate.lastCategory,
+		EventType:        aggregate.LastEvent,
+		Category:         aggregate.LastCategory,
 		Signals:          signals,
 		RuleIDs:          rules,
-		Decision:         aggregate.lastDecision,
+		Decision:         aggregate.LastDecision,
 		Action:           "none",
 		Outcome:          "recorded by the StyX beacon detector; no active response from this sensor",
 		Summary:          summary,

@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -288,39 +289,58 @@ func (server *Server) createInstance(first bool) (syscall.Handle, error) {
 	return handle, nil
 }
 
-// connect waits for a client with overlapped I/O in bounded slices so Close can
-// interrupt the wait without a per-instance goroutine.
+// connect waits for a client using a single pending overlapped IRP so Wait
+// timeouts never leak dangling OVERLAPPED pointers into the kernel named-pipe
+// driver (npfs.sys). On cancellation or unexpected wait errors the IRP is
+// explicitly cancelled and reaped before this function returns.
 func (server *Server) connect(handle syscall.Handle) (bool, error) {
+	if server.closed.Load() || server.ctx.Err() != nil {
+		return false, nil
+	}
+	if err := resetEvent(server.connectEvent); err != nil {
+		return false, err
+	}
+	var overlapped syscall.Overlapped
+	overlapped.HEvent = server.connectEvent
+	result, _, callErr := procConnectNamedPipe.Call(uintptr(handle), uintptr(unsafe.Pointer(&overlapped)))
+	if result != 0 {
+		runtime.KeepAlive(&overlapped)
+		return true, nil
+	}
+	err := callError(callErr)
+	if errors.Is(err, syscall.Errno(errorPipeConnected)) {
+		runtime.KeepAlive(&overlapped)
+		return true, nil
+	}
+	if !errors.Is(err, syscall.Errno(errorIOPending)) {
+		runtime.KeepAlive(&overlapped)
+		return false, fmt.Errorf("amsi pipe: ConnectNamedPipe: %w", err)
+	}
 	for {
 		if server.closed.Load() || server.ctx.Err() != nil {
+			_ = cancelAndReapOverlapped(handle, &overlapped)
+			runtime.KeepAlive(&overlapped)
 			return false, nil
-		}
-		if err := resetEvent(server.connectEvent); err != nil {
-			return false, err
-		}
-		var overlapped syscall.Overlapped
-		overlapped.HEvent = server.connectEvent
-		result, _, callErr := procConnectNamedPipe.Call(uintptr(handle), uintptr(unsafe.Pointer(&overlapped)))
-		if result != 0 {
-			return true, nil
-		}
-		err := callError(callErr)
-		if errors.Is(err, syscall.Errno(errorPipeConnected)) {
-			return true, nil
-		}
-		if !errors.Is(err, syscall.Errno(errorIOPending)) {
-			return false, fmt.Errorf("amsi pipe: ConnectNamedPipe: %w", err)
 		}
 		event, waitErr := syscall.WaitForSingleObject(server.connectEvent, connectPollMilliseconds)
 		if waitErr != nil {
+			_ = cancelAndReapOverlapped(handle, &overlapped)
+			runtime.KeepAlive(&overlapped)
 			return false, fmt.Errorf("amsi pipe: wait for client: %w", waitErr)
 		}
 		if event == waitObject0 {
 			var transferred uint32
-			if err := getOverlappedResult(handle, &overlapped, &transferred); err != nil {
-				return false, fmt.Errorf("amsi pipe: connect result: %w", err)
+			resultErr := getOverlappedResult(handle, &overlapped, &transferred)
+			runtime.KeepAlive(&overlapped)
+			if resultErr != nil {
+				return false, fmt.Errorf("amsi pipe: connect result: %w", resultErr)
 			}
 			return true, nil
+		}
+		if event != waitTimeout {
+			_ = cancelAndReapOverlapped(handle, &overlapped)
+			runtime.KeepAlive(&overlapped)
+			return false, fmt.Errorf("amsi pipe: unexpected wait state %d", event)
 		}
 	}
 }

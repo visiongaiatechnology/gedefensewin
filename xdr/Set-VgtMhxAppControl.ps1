@@ -130,7 +130,24 @@ function Deploy-Policy([bool]$Enforced) {
     try {
         $base = Join-Path $transaction 'base.xml'; Copy-Item -LiteralPath $example -Destination $base -Force
         $vgtRules = Join-Path $transaction 'vgt-rules.xml'
-        New-CIPolicy -ScanPath $installRoot -FilePath $vgtRules -Level Publisher -Fallback Hash -UserPEs -MultiplePolicyFormat -NoScript -NoShadowCopy | Out-Null
+        # Scan only active regular executable images in bin\ so New-CIPolicy never
+        # wastes minutes hashing geoip.csv (~70 MB) or rotated .old/.wave binaries.
+        $peScanRoot = Join-Path $transaction 'pe-scan'
+        [IO.Directory]::CreateDirectory($peScanRoot) | Out-Null
+        $binDir = Join-Path $installRoot 'bin'
+        $scanCount = 0
+        if (Test-Path -LiteralPath $binDir -PathType Container) {
+            Get-ChildItem -LiteralPath $binDir -File -Force | Where-Object {
+                $_.Extension -in @('.exe','.dll') -and
+                $_.Name -notmatch '\.(old|wave)\b' -and
+                -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
+            } | ForEach-Object {
+                Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $peScanRoot $_.Name) -Force
+                $scanCount++
+            }
+        }
+        $scanTarget = if ($scanCount -gt 0) { $peScanRoot } else { $installRoot }
+        New-CIPolicy -ScanPath $scanTarget -FilePath $vgtRules -Level Publisher -Fallback Hash -UserPEs -MultiplePolicyFormat -NoScript -NoShadowCopy | Out-Null
         $policies = @($base,$vgtRules)
         if ($allowed.Count -gt 0) {
             $rules = @($allowed | ForEach-Object { New-CIPolicyRule -DriverFilePath $_ -Level Hash })
@@ -163,7 +180,9 @@ function Deploy-Policy([bool]$Enforced) {
             }
         }
         $state = [ordered]@{ policyId=$policyId; enforced=$Enforced; deployedUtc=[DateTime]::UtcNow.ToString('o'); allowedApplications=$allowed.Count; recoveryOptions=@(9,10) }
-        $temporary = "$statePath.$PID.tmp"; $state | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $temporary -Encoding UTF8; Move-Item -LiteralPath $temporary -Destination $statePath -Force
+        $temporary = "$statePath.$PID.tmp"
+        [IO.File]::WriteAllText($temporary, ($state | ConvertTo-Json -Depth 4), [Text.UTF8Encoding]::new($false))
+        Move-Item -LiteralPath $temporary -Destination $statePath -Force
         return $state
     } finally {
         Remove-Item -LiteralPath $transaction -Recurse -Force -ErrorAction SilentlyContinue

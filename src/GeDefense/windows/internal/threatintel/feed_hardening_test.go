@@ -3,11 +3,11 @@ package threatintel
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	platformatomic "github.com/visiongaiatechnology/gedefense/windows/internal/platform/atomic"
+	"github.com/visiongaiatechnology/gedefense/windows/internal/pqc"
 	"os"
 	"path/filepath"
 	"sort"
@@ -16,23 +16,23 @@ import (
 	"time"
 )
 
-func testAuthorityKeypair(t *testing.T, keyID string) (ed25519.PublicKey, ed25519.PrivateKey) {
+func testAuthorityKeypair(t *testing.T, keyID string) (*pqc.PublicKey, *pqc.PrivateKey) {
 	t.Helper()
-	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	privateKey, publicKey, err := pqc.GenerateKey()
 	if err != nil {
 		t.Fatal(err)
 	}
 	return publicKey, privateKey
 }
 
-func writeAuthorityKeyring(t *testing.T, root, keyID string, publicKey ed25519.PublicKey) {
+func writeAuthorityKeyring(t *testing.T, root, keyID string, publicKey *pqc.PublicKey) {
 	t.Helper()
 	keysDir := filepath.Join(root, "keys")
 	if err := os.MkdirAll(keysDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	keyring := feedAuthorityKeyring{SchemaVersion: feedAuthorityKeyringSchema, Keys: []feedAuthorityKey{{
-		KeyID: keyID, PublicKeyBase64: base64.RawStdEncoding.EncodeToString(publicKey),
+		KeyID: keyID, PublicKeyBase64: base64.RawStdEncoding.EncodeToString(publicKey.Encode()),
 	}}}
 	raw, err := json.Marshal(keyring)
 	if err != nil {
@@ -43,11 +43,17 @@ func writeAuthorityKeyring(t *testing.T, root, keyID string, publicKey ed25519.P
 	}
 }
 
-func signedFeedAuthorityDocument(t *testing.T, keyID string, privateKey ed25519.PrivateKey, sequence uint64, generated time.Time, attestations ...FeedAuthorityAttestation) *feedAuthorityDocument {
+func signedFeedAuthorityDocument(t *testing.T, keyID string, privateKey *pqc.PrivateKey, sequence uint64, generated time.Time, attestations ...FeedAuthorityAttestation) *feedAuthorityDocument {
 	t.Helper()
 	document := &feedAuthorityDocument{SchemaVersion: feedAuthoritySchemaVersion, Sequence: sequence, KeyID: keyID, GeneratedUTC: generated, Feeds: attestations}
-	document.SignatureEd25519 = "00"
-	document.SignatureEd25519 = hexEncode(ed25519.Sign(privateKey, feedAuthorityDocumentMessage(*document)))
+	document.SignatureMLDSA87 = "00"
+	document.SignatureMLDSA87 = func() string {
+		sig, err := pqc.Sign(privateKey, "VGT-FEED-AUTHORITY-V1\n", feedAuthorityDocumentMessage(*document))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return hexEncode(sig)
+	}()
 	return document
 }
 
@@ -119,7 +125,7 @@ func TestSignedFeedAuthorityVerificationAndRollbackRejection(t *testing.T) {
 		t.Fatal("signed feed authority rollback was accepted")
 	}
 	// Tampered signature must be rejected.
-	document.SignatureEd25519 = strings.Repeat("0", ed25519.SignatureSize*2)
+	document.SignatureMLDSA87 = strings.Repeat("0", pqc.MLDSA87SignatureSize*2)
 	writeSignedFeedAuthorityDocument(t, root, document)
 	if _, err := manager.verifyFetchedAuthority(source, indicators, nil); err == nil {
 		t.Fatal("tampered feed authority signature was accepted")
@@ -330,7 +336,7 @@ func TestStatusReadTimeTTLWithdrawsAgingGeneration(t *testing.T) {
 // by TestClockStateBackwardsJumpIsDetected.
 func TestUnauthenticatedClockHighWaterIsRejectedAndRefusesSync(t *testing.T) {
 	root := t.TempDir()
-	if err := atomicWrite(feedClockPath(root), []byte(`{"schemaVersion":1,"highWaterUtc":"`+time.Now().UTC().Add(2*time.Hour).Format(time.RFC3339Nano)+`"}`+"\n")); err != nil {
+	if err := platformatomic.WriteFile(feedClockPath(root), ".vgt-ti-*.tmp", []byte(`{"schemaVersion":1,"highWaterUtc":"`+time.Now().UTC().Add(2*time.Hour).Format(time.RFC3339Nano)+`"}`+"\n")); err != nil {
 		t.Fatal(err)
 	}
 	source, _ := sourceByKey("feodo")

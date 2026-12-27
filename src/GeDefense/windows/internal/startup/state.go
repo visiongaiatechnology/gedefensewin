@@ -246,7 +246,7 @@ func (s *State) PreserveSetupOnUpgrade(defaultProfile, version string) error {
 
 func isValidSetupProfile(profile string) bool {
 	switch profile {
-	case "personal", "business", "server", "developer":
+	case "personal", "gamer", "business", "server", "developer":
 		return true
 	default:
 		return false

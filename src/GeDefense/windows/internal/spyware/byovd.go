@@ -57,6 +57,15 @@ var knownVulnerableDrivers = map[string]string{
 	"kprocesshacker.sys": "Process Hacker kernel component",
 }
 
+// builtinKernelPseudoDrivers are inbox Windows filesystem and kernel device
+// objects that frequently have no physical .sys file path in the service
+// registry (empty ImagePath). Only entries with an empty path, no invalid
+// signature, and an exact name match here are skipped.
+var builtinKernelPseudoDrivers = map[string]struct{}{
+	"beep": {}, "cimfs": {}, "exfat": {}, "fastfat": {}, "msfs": {},
+	"msrpc": {}, "npfs": {}, "ntfs": {}, "null": {}, "refs": {}, "refsv1": {},
+}
+
 // securityPosture captures the two Windows settings that determine whether a
 // vulnerable driver is actually a live risk.
 type SecurityPosture struct {
@@ -83,6 +92,12 @@ func ClassifyDriverService(service DriverService, posture SecurityPosture, obser
 	nameReason, knownVulnerable := knownVulnerableDrivers[base]
 	signature := strings.ToLower(strings.TrimSpace(service.Signature))
 	ramResident := strings.HasSuffix(strings.ToLower(strings.TrimSpace(service.Name)), "(ram)")
+	trimmedImage := strings.TrimSpace(service.ImagePath)
+	if trimmedImage == "" && !knownVulnerable && !ramResident && signature != "invalid" {
+		if _, builtin := builtinKernelPseudoDrivers[strings.ToLower(strings.TrimSpace(service.Name))]; builtin {
+			return nil
+		}
+	}
 	// Uninstalled/orphaned driver services whose backing binary does not exist on
 	// disk cannot execute in kernel space unless already resident in memory or
 	// matching a known-vulnerable BYOVD driver name.
@@ -161,13 +176,20 @@ func signatureOrUnknown(signature string) string {
 	return sanitizeText(signature)
 }
 
-// isCanonicalDriverPath reports whether the driver image lives in the canonical
-// System32\drivers directory (expanded paths only; the adapter expands
-// \SystemRoot and %SystemRoot%).
+// isCanonicalDriverPath reports whether the driver image lives in a canonical
+// Windows driver location (System32\drivers or System32\DriverStore\FileRepository),
+// rejecting traversal sequences.
 func isCanonicalDriverPath(path string) bool {
-	clean := strings.ToLower(filepath.Clean(strings.TrimSpace(path)))
+	raw := strings.TrimSpace(path)
+	if raw == "" || strings.Contains(raw, "..") {
+		return false
+	}
+	clean := strings.ToLower(filepath.Clean(raw))
 	if clean == "" || clean == "." {
 		return false
 	}
-	return strings.Contains(clean, `\system32\drivers\`)
+	if strings.Contains(clean, `\system32\drivers\`) || strings.Contains(clean, `\system32\driverstore\filerepository\`) {
+		return true
+	}
+	return strings.HasPrefix(clean, `system32\drivers\`) || strings.HasPrefix(clean, `system32\driverstore\filerepository\`)
 }

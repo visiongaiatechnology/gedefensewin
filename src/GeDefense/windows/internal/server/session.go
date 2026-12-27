@@ -193,7 +193,17 @@ func (s *Server) exchange(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, http.StatusOK, map[string]bool{"authenticated": true})
 		return
 	}
-	// Browser path: snapshot every pending registration (the whole bounded slice,
+	// Browser path: when the operator enabled password lock on open, require
+	// explicit password unlock for UI sessions (background service, Tray icon,
+	// operatorBroker, and master bootstrap codes stay unaffected).
+	if s.passwordUnlockRequired() {
+		s.writeJSON(w, http.StatusForbidden, map[string]any{
+			"error":            "password unlock required",
+			"passwordRequired": true,
+		})
+		return
+	}
+	// Snapshot every pending registration (the whole bounded slice,
 	// not just the newest entry) and bind it to the operating-system peer of this
 	// very connection before any replay slot is consumed.
 	s.sessionMu.Lock()
@@ -394,6 +404,9 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (authConte
 	token := provided
 	viaCookie := false
 	if !strings.HasPrefix(token, sessionIDPrefix) {
+		if leaseHeader := strings.TrimSpace(r.Header.Get("X-VGT-Agent-Lease")); leaseHeader != "" {
+			return s.authenticateAgentLease(leaseHeader)
+		}
 		cookie, err := r.Cookie("VGTSESSION")
 		if err != nil || !strings.HasPrefix(cookie.Value, sessionIDPrefix) {
 			return authContext{}, false
@@ -507,6 +520,11 @@ func (s *Server) sessionState(w http.ResponseWriter, r *http.Request) {
 	payload := map[string]any{
 		"authenticated": true, "client": auth.client, "scopes": auth.scopeNames(),
 		"master": auth.master,
+	}
+	if auth.agentLease {
+		payload["agentLease"] = true
+		payload["leaseId"] = auth.agentLeaseID
+		payload["expiresUtc"] = auth.expires.UTC()
 	}
 	if auth.session != nil {
 		payload["expiresUtc"] = auth.expires.UTC()

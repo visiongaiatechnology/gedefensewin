@@ -32,12 +32,13 @@
 package secretfs
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+
+	"github.com/visiongaiatechnology/gedefense/windows/internal/pqc"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -153,17 +154,25 @@ func LoadOrCreateRawKey(path string, size int) ([]byte, error) {
 	return key, nil
 }
 
-// LoadOrCreateEd25519Seed loads or creates a raw Ed25519 seed and returns the
-// derived private/public key together with the SHA-256 fingerprint of the
-// public key.
-func LoadOrCreateEd25519Seed(path string) (ed25519.PrivateKey, ed25519.PublicKey, string, error) {
-	seed, err := LoadOrCreateRawKey(path, ed25519.SeedSize)
+// LoadOrCreateMLDSA87 loads or creates a FIPS 204 ML-DSA-87 seed under secretfs
+// DACL protection and returns the keypair together with the SHA-256 fingerprint
+// of the encoded public key.
+func LoadOrCreateMLDSA87(path string) (*pqc.PrivateKey, *pqc.PublicKey, string, error) {
+	seed, err := LoadOrCreateRawKey(path, pqc.MLDSA87SeedSize)
 	if err != nil {
 		return nil, nil, "", err
 	}
-	privateKey := ed25519.NewKeyFromSeed(seed)
-	publicKey := privateKey.Public().(ed25519.PublicKey)
-	fingerprint := sha256.Sum256(publicKey)
+	defer clear(seed)
+	privateKey, err := pqc.DecodePrivateKey(seed)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	publicKey, err := privateKey.PublicKey()
+	if err != nil {
+		privateKey.Zeroize()
+		return nil, nil, "", err
+	}
+	fingerprint := sha256.Sum256(publicKey.Encode())
 	return privateKey, publicKey, hex.EncodeToString(fingerprint[:]), nil
 }
 

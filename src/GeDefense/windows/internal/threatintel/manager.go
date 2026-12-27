@@ -3,7 +3,6 @@ package threatintel
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -22,6 +21,7 @@ import (
 
 	"github.com/visiongaiatechnology/gedefense/windows/internal/cleanup"
 	"github.com/visiongaiatechnology/gedefense/windows/internal/evidence/secretfs"
+	"github.com/visiongaiatechnology/gedefense/windows/internal/pqc"
 )
 
 const (
@@ -58,11 +58,11 @@ type Manager struct {
 
 	// Signed feed authority trust anchor and anti-rollback state (DP-FIND-002).
 	authorityMu         sync.RWMutex
-	authorityKeys       map[string]ed25519.PublicKey
+	authorityKeys       map[string]*pqc.PublicKey
 	authorityConfigured bool
 	authorityError      string
 	authorityState      feedAuthorityState
-	hostAuthorityKey    ed25519.PrivateKey
+	hostAuthorityKey    *pqc.PrivateKey
 
 	// Wall-clock trust anchor (DP-FIND-014 / FIND-WIN-015).
 	clockMu         sync.RWMutex
@@ -203,12 +203,11 @@ func (m *Manager) Sync(ctx context.Context) error {
 		m.fail(attempt, err)
 		return err
 	}
-	candidate := make(map[string]sourceSnapshot, len(m.snapshots))
-	for key, snapshot := range m.snapshots {
+	candidate := m.loadSnapshotsForRecompile()
+	for key, snapshot := range candidate {
 		if m.snapshotExpired(snapshot, attempt) {
-			continue
+			delete(candidate, key)
 		}
-		candidate[key] = snapshot
 	}
 	states := make([]FeedState, len(catalog))
 	previousStates := make(map[string]sourceSnapshot, len(catalog))
@@ -421,7 +420,7 @@ func (m *Manager) Sync(ctx context.Context) error {
 		}
 	}
 
-	m.snapshots = candidate
+	m.snapshots = evictSnapshotIndicators(candidate)
 	m.index.Store(index)
 	clockErr := m.persistFeedClock(attempt)
 	if clockErr != nil {
@@ -631,11 +630,12 @@ func (m *Manager) SetProtectedPrefixes(values []string) (ProtectedNetworkPolicy,
 	updatedUTC := time.Now().UTC()
 	overrides, _, _, _ := m.feedPolicyView()
 	authorityAvailable := m.authorityEnforcementAvailable()
-	index := buildIndex(applyEffectiveActionsToSnapshots(m.snapshots, overrides, authorityAvailable))
+	recompiledSnapshots := m.loadSnapshotsForRecompile()
+	index := buildIndex(applyEffectiveActionsToSnapshots(recompiledSnapshots, overrides, authorityAvailable))
 	if err := index.compileEnforcement(prefixes); err != nil {
 		return ProtectedNetworkPolicy{}, err
 	}
-	_, blockingReady := effectiveBlockingCoverage(m.snapshots, overrides, authorityAvailable)
+	_, blockingReady := effectiveBlockingCoverage(recompiledSnapshots, overrides, authorityAvailable)
 	if authorityAvailable && index.indicators > 0 && (index.blocking == 0 || blockingReady == 0) {
 		return ProtectedNetworkPolicy{}, errors.New("protected network policy would remove all blocking enforcement indicators")
 	}
@@ -853,6 +853,9 @@ func (m *Manager) loadCached() {
 		m.setStatus(Status{State: "FAILED", Error: "cached blocking threat intelligence boundary rejected", BlockingFeedsTotal: blockingTotal, Feeds: states})
 		return
 	}
+	// Release raw indicator string slices now that the compact zero-pointer
+	// index is compiled; rare recompile paths reload from disk on demand.
+	m.snapshots = evictSnapshotIndicators(m.snapshots)
 	authorityAvailable := m.authorityEnforcementAvailable()
 	if index.indicators == 0 {
 		_ = os.Remove(enforcementSnapshotPath(m.root))
@@ -916,6 +919,11 @@ func (m *Manager) fail(attempt time.Time, err error) {
 		m.status.State = "STALE"
 	} else {
 		m.status.State = "FAILED"
+	}
+	reason := boundedClockError(err)
+	if reason != "" {
+		m.status.Error = fmt.Sprintf("synchronization failed (%s); validated last-known-good data remains active when available", reason)
+		return
 	}
 	m.status.Error = "synchronization failed; validated last-known-good data remains active when available"
 }
@@ -991,6 +999,35 @@ func validFetchAddress(address netip.Addr) bool {
 		}
 	}
 	return true
+}
+
+func evictSnapshotIndicators(source map[string]sourceSnapshot) map[string]sourceSnapshot {
+	result := make(map[string]sourceSnapshot, len(source))
+	for key, snapshot := range source {
+		if len(snapshot.Indicators) > 0 {
+			snapshot.indicatorCount = len(snapshot.Indicators)
+			snapshot.Indicators = nil
+		}
+		result[key] = snapshot
+	}
+	return result
+}
+
+func (m *Manager) loadSnapshotsForRecompile() map[string]sourceSnapshot {
+	result := make(map[string]sourceSnapshot, len(m.snapshots))
+	for key, snapshot := range m.snapshots {
+		if len(snapshot.Indicators) == 0 && snapshot.indicatorCount > 0 {
+			if src, ok := sourceByKey(key); ok {
+				if diskSnap, err := readSourceSnapshot(m.root, src); err == nil {
+					diskSnap.indicatorCount = len(diskSnap.Indicators)
+					result[key] = diskSnap
+					continue
+				}
+			}
+		}
+		result[key] = snapshot
+	}
+	return result
 }
 
 func cloneSnapshots(source map[string]sourceSnapshot) map[string]sourceSnapshot {

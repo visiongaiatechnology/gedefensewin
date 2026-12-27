@@ -9,7 +9,6 @@ package witness
 // removes anything from the outbox.
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
@@ -17,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/visiongaiatechnology/gedefense/windows/internal/pqc"
 	"time"
 )
 
@@ -85,8 +85,8 @@ func receiptDigest(receipt Receipt) ([sha256.Size]byte, error) {
 // SignReceipt signs a receipt body with the witness receipt key. It exists so the
 // test witness server and offline import tools can produce exactly the documents
 // VerifyReceipt accepts; production witnesses sign on their own side.
-func SignReceipt(receipt Receipt, privateKey ed25519.PrivateKey) (Receipt, error) {
-	if len(privateKey) != ed25519.PrivateKeySize {
+func SignReceipt(receipt Receipt, privateKey *pqc.PrivateKey) (Receipt, error) {
+	if privateKey == nil {
 		return Receipt{}, fmt.Errorf("%w: receipt signing key is invalid", ErrReceiptInvalid)
 	}
 	receipt.Signature = ""
@@ -94,7 +94,11 @@ func SignReceipt(receipt Receipt, privateKey ed25519.PrivateKey) (Receipt, error
 	if err != nil {
 		return Receipt{}, err
 	}
-	receipt.Signature = base64.RawURLEncoding.EncodeToString(ed25519.Sign(privateKey, digest[:]))
+	sig, err := pqc.Sign(privateKey, "VGT-WITNESS-RECEIPT-V1\n", digest[:])
+	if err != nil {
+		return Receipt{}, err
+	}
+	receipt.Signature = base64.RawURLEncoding.EncodeToString(sig)
 	if err := ValidateReceipt(receipt); err != nil {
 		return Receipt{}, err
 	}
@@ -124,9 +128,9 @@ func ValidateReceipt(receipt Receipt) error {
 		return fmt.Errorf("%w: accepted_at_utc is not a canonical plausible UTC timestamp", ErrReceiptInvalid)
 	}
 	signature, err := base64.RawURLEncoding.DecodeString(receipt.Signature)
-	if err != nil || len(signature) != ed25519.SignatureSize ||
+	if err != nil || len(signature) != pqc.MLDSA87SignatureSize ||
 		base64.RawURLEncoding.EncodeToString(signature) != receipt.Signature {
-		return fmt.Errorf("%w: signature is not a canonical base64url Ed25519 signature", ErrReceiptInvalid)
+		return fmt.Errorf("%w: signature is not a canonical base64url ML-DSA-87 signature", ErrReceiptInvalid)
 	}
 	return nil
 }
@@ -134,11 +138,11 @@ func ValidateReceipt(receipt Receipt) error {
 // VerifyReceipt validates the receipt and verifies its Ed25519 signature against
 // the pinned witness receipt key. The declared checkpoint digest is included in
 // the signed body; the comparison with the sent checkpoint happens in the client.
-func VerifyReceipt(receipt Receipt, publicKey ed25519.PublicKey) error {
+func VerifyReceipt(receipt Receipt, publicKey *pqc.PublicKey) error {
 	if err := ValidateReceipt(receipt); err != nil {
 		return err
 	}
-	if len(publicKey) != ed25519.PublicKeySize {
+	if publicKey == nil {
 		return fmt.Errorf("%w: receipt verification key is invalid", ErrReceiptInvalid)
 	}
 	digest, err := receiptDigest(receipt)
@@ -149,7 +153,7 @@ func VerifyReceipt(receipt Receipt, publicKey ed25519.PublicKey) error {
 	if err != nil {
 		return fmt.Errorf("%w: receipt signature is not canonical", ErrReceiptInvalid)
 	}
-	if !ed25519.Verify(publicKey, digest[:], signature) {
+	if pqc.Verify(publicKey, "VGT-WITNESS-RECEIPT-V1\n", digest[:], signature) != nil {
 		return fmt.Errorf("%w: receipt signature does not verify", ErrReceiptInvalid)
 	}
 	return nil

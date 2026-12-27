@@ -17,7 +17,6 @@ package witness
 // is returned. Error classes are explicit so the caller can map rejection reasons.
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
@@ -25,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/visiongaiatechnology/gedefense/windows/internal/pqc"
 	"strings"
 	"time"
 )
@@ -35,12 +35,12 @@ const (
 	// ExportTokenPrefix identifies the compact offline form.
 	ExportTokenPrefix = "vgtw1:"
 	// ExportMaxTokenBytes is the hard total length of one compact token.
-	ExportMaxTokenBytes = 2048
+	ExportMaxTokenBytes = 16384
 	// ExportMaxCheckpoints bounds the batch a token may carry.
 	ExportMaxCheckpoints = 4
 
 	exportDomain       = "VGT-GEDEFENSE-WITNESS-EXPORT-V1\x00"
-	exportMaxBytes     = 5120
+	exportMaxBytes     = 16384
 	exportMaxHostBytes = checkpointMaxHostIDBytes
 )
 
@@ -117,8 +117,8 @@ func ExportToken(checkpoints []Checkpoint, hostID string, exportedAt time.Time) 
 
 // ImportToken validates a vgtw1 token and verifies every checkpoint signature
 // against publicKey. The returned payload has been fully authenticated.
-func ImportToken(token string, publicKey ed25519.PublicKey) (ExportPayload, error) {
-	if len(publicKey) != ed25519.PublicKeySize {
+func ImportToken(token string, publicKey *pqc.PublicKey) (ExportPayload, error) {
+	if publicKey == nil {
 		return ExportPayload{}, fmt.Errorf("%w: verification key is invalid", ErrExportInvalid)
 	}
 	if token == "" {

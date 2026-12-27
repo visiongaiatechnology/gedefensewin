@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	platformatomic "github.com/visiongaiatechnology/gedefense/windows/internal/platform/atomic"
 	"io"
 	"os"
 	"path/filepath"
@@ -180,7 +181,7 @@ func (m *Manager) SetPollingIntervalSeconds(seconds int) (PollingConfig, error) 
 	if err != nil {
 		return m.PollingConfig(), err
 	}
-	if err := atomicWrite(pollingConfigPath(m.root), append(payload, '\n')); err != nil {
+	if err := platformatomic.WriteFile(pollingConfigPath(m.root), ".vgt-ti-*.tmp", append(payload, '\n')); err != nil {
 		return m.PollingConfig(), fmt.Errorf("threat intelligence polling persistence: %w", err)
 	}
 

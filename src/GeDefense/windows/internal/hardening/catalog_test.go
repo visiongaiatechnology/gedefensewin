@@ -129,7 +129,7 @@ func componentFieldByKey(t *testing.T, componentID, key string) ConfigField {
 
 func TestASRRuleCatalogStable(t *testing.T) {
 	rules := ASRRuleCatalog()
-	if len(rules) != 11 {
+	if len(rules) != 19 {
 		t.Fatalf("ASR rule catalog size = %d", len(rules))
 	}
 	pattern := regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)

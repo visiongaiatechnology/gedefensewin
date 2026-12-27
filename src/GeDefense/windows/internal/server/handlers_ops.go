@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/visiongaiatechnology/gedefense/windows/internal/hardening"
+	"github.com/visiongaiatechnology/gedefense/windows/internal/integrity"
 )
 
 func (s *Server) enforce(w http.ResponseWriter, r *http.Request) {
@@ -226,6 +227,16 @@ func (s *Server) integrityScan(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	s.writeJSON(w, http.StatusAccepted, s.integrity.Status())
+}
+func (s *Server) integrityCancel(w http.ResponseWriter, _ *http.Request) {
+	status, cancelled := s.integrity.Cancel()
+	s.writeJSON(w, http.StatusOK, struct {
+		integrity.Status
+		Cancelled bool `json:"cancelled"`
+	}{
+		Status:    status,
+		Cancelled: cancelled,
+	})
 }
 func parseBoundedInteger(value string, fallback, minimum, maximum int) (int, error) {
 	if value == "" {

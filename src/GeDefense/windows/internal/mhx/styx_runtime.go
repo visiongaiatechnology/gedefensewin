@@ -149,30 +149,80 @@ func (e *Engine) closeStyxWFP() {
 	}
 }
 
-func (e *Engine) reconcileStyxWFP(ctx context.Context) {
+var styxWFPRetrySteps = []time.Duration{
+	5 * time.Second,
+	15 * time.Second,
+	30 * time.Second,
+	time.Minute,
+	2 * time.Minute,
+}
+
+func styxWFPRetryBackoff(attempt int) time.Duration {
+	if attempt <= 1 {
+		return styxWFPRetrySteps[0]
+	}
+	idx := attempt - 1
+	if idx >= len(styxWFPRetrySteps) {
+		return styxWFPRetrySteps[len(styxWFPRetrySteps)-1]
+	}
+	return styxWFPRetrySteps[idx]
+}
+
+func (e *Engine) styxWFPNeedsReconcile() bool {
 	if e == nil {
-		return
+		return false
+	}
+	e.mu.RLock()
+	desired := e.styxDesiredMode
+	styx := e.styx
+	e.mu.RUnlock()
+	if desired != StyxModeEnforce || styx == nil {
+		return false
+	}
+	e.styxEnforceMu.Lock()
+	enforcer := e.styxWFP
+	e.styxEnforceMu.Unlock()
+	if enforcer == nil {
+		return true
+	}
+	return !enforcer.State().Active
+}
+
+func (e *Engine) reconcileStyxWFP(ctx context.Context, logFailure bool) bool {
+	if e == nil {
+		return true
 	}
 	e.mu.Lock()
 	desired := e.styxDesiredMode
 	styx := e.styx
 	e.mu.Unlock()
 	if desired != StyxModeEnforce || styx == nil {
-		return
+		return true
 	}
-	if _, err := e.SetStyxMode(ctx, StyxModeEnforce); err != nil && e.ledger != nil {
-		_ = e.ledger.Append("styx.wfp", "reconcile-failed", err.Error())
+	if _, err := e.SetStyxMode(ctx, StyxModeEnforce); err != nil {
+		if logFailure && e.ledger != nil {
+			_ = e.ledger.Append("styx.wfp", "reconcile-failed", err.Error())
+		}
+		return false
 	}
+	return true
 }
 
 // styxLoop polls flow statistics until the engine context is cancelled. Every
 // poll either yields evidence-backed samples or an error; a failed poll never
-// produces synthetic zero samples.
+// produces synthetic zero samples. If StyX enforce was active prior to an
+// update/restart, styxLoop keeps retrying WFP reconciliation with fast
+// progressive backoff until kernel filters are active again.
 func (e *Engine) styxLoop(ctx context.Context) {
 	if e == nil || e.styx == nil || e.styxCollector == nil {
 		return
 	}
-	e.reconcileStyxWFP(ctx)
+	var styxWFPAttempts int
+	var styxWFPRetryUTC time.Time
+	if !e.reconcileStyxWFP(ctx, true) {
+		styxWFPAttempts = 1
+		styxWFPRetryUTC = time.Now().UTC().Add(styxWFPRetryBackoff(styxWFPAttempts))
+	}
 	ticker := time.NewTicker(styxPollInterval)
 	defer ticker.Stop()
 	for {
@@ -180,6 +230,22 @@ func (e *Engine) styxLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if e.styxWFPNeedsReconcile() {
+				now := time.Now().UTC()
+				if styxWFPRetryUTC.IsZero() || !now.Before(styxWFPRetryUTC) {
+					logFail := styxWFPAttempts == 0 || (styxWFPAttempts+1)%10 == 0
+					if e.reconcileStyxWFP(ctx, logFail) {
+						styxWFPAttempts = 0
+						styxWFPRetryUTC = time.Time{}
+					} else {
+						styxWFPAttempts++
+						styxWFPRetryUTC = now.Add(styxWFPRetryBackoff(styxWFPAttempts))
+					}
+				}
+			} else if styxWFPAttempts != 0 {
+				styxWFPAttempts = 0
+				styxWFPRetryUTC = time.Time{}
+			}
 			if !e.styx.Settings().Enabled {
 				// Keep live per-program destination telemetry fresh in Overview even
 				// when StyX anomaly detection is switched off.
@@ -200,6 +266,9 @@ func (e *Engine) styxLoop(ctx context.Context) {
 			for _, incident := range incidents {
 				e.enrichStyxIncidentIdentity(&incident)
 				if isStyxSelfIncident(incident) {
+					continue
+				}
+				if isStyxTrustedOSSecurityFlow(incident) {
 					continue
 				}
 				if e.isStyxIncidentWhitelisted(incident) {
@@ -258,6 +327,50 @@ func isStyxSelfIncident(incident StyxIncident) bool {
 	}
 	return false
 }
+
+// isStyxTrustedOSSecurityFlow suppresses noisy EXFIL_ASYMMETRY alerts from
+// Microsoft Defender's genuine signed platform binary (MsMpEng.exe uploading
+// MAPS/cloud telemetry). Trust requires BOTH a canonical Defender install path
+// AND a valid Authenticode/catalog Microsoft signature; spoofed copies in
+// user-writable paths or unsigned binaries remain fully alerted and enforced.
+func isStyxTrustedOSSecurityFlow(incident StyxIncident) bool {
+	procPath := strings.TrimSpace(incident.ProcessPath)
+	if procPath == "" || !filepath.IsAbs(procPath) {
+		return false
+	}
+	clean := strings.ToLower(filepath.Clean(procPath))
+	base := filepath.Base(clean)
+	if base != "msmpeng.exe" && base != "mpdefendercoreservice.exe" && base != "nissrv.exe" {
+		return false
+	}
+	if !isCanonicalDefenderPath(clean) {
+		return false
+	}
+	return styxVerifyTrustedSystemBinary(procPath)
+}
+
+func isCanonicalDefenderPath(lowerCleanPath string) bool {
+	programFiles := strings.ToLower(strings.TrimSpace(os.Getenv("ProgramFiles")))
+	if programFiles == "" {
+		programFiles = `c:\program files`
+	}
+	programData := strings.ToLower(strings.TrimSpace(os.Getenv("ProgramData")))
+	if programData == "" {
+		programData = `c:\programdata`
+	}
+	allowedRoots := []string{
+		filepath.Clean(filepath.Join(programFiles, "windows defender")) + string(os.PathSeparator),
+		filepath.Clean(filepath.Join(programData, "microsoft", "windows defender", "platform")) + string(os.PathSeparator),
+	}
+	for _, root := range allowedRoots {
+		if strings.HasPrefix(lowerCleanPath, root) {
+			return true
+		}
+	}
+	return false
+}
+
+var styxVerifyTrustedSystemBinary = verifyStyxTrustedSystemBinary
 
 // NormalizeStyxWhitelist validates and canonicalizes StyX whitelist entries.
 // Supported entries are CIDR/IP prefixes, absolute executable paths, or exact

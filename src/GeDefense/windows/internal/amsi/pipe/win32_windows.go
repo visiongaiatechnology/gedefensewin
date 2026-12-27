@@ -40,14 +40,38 @@ func resetEvent(event syscall.Handle) error {
 }
 
 func getOverlappedResult(handle syscall.Handle, overlapped *syscall.Overlapped, transferred *uint32) error {
+	return getOverlappedResultWait(handle, overlapped, transferred, false)
+}
+
+func getOverlappedResultWait(handle syscall.Handle, overlapped *syscall.Overlapped, transferred *uint32, wait bool) error {
+	waitFlag := uintptr(0)
+	if wait {
+		waitFlag = 1
+	}
 	result, _, callErr := procGetOverlappedResult.Call(
 		uintptr(handle),
 		uintptr(unsafe.Pointer(overlapped)),
 		uintptr(unsafe.Pointer(transferred)),
-		0,
+		waitFlag,
 	)
 	if result == 0 {
 		return callError(callErr)
+	}
+	return nil
+}
+
+// cancelAndReapOverlapped cancels a pending overlapped operation and blocks
+// until the kernel completes it (bWait=TRUE) so the caller's OVERLAPPED struct
+// and I/O buffer are never freed or reused while still referenced by an IRP.
+func cancelAndReapOverlapped(handle syscall.Handle, overlapped *syscall.Overlapped) error {
+	cancelErr := syscall.CancelIoEx(handle, overlapped)
+	if cancelErr != nil && !errors.Is(cancelErr, syscall.Errno(errorNotFound)) {
+		return cancelErr
+	}
+	var transferred uint32
+	if resultErr := getOverlappedResultWait(handle, overlapped, &transferred, true); resultErr != nil &&
+		!errors.Is(resultErr, syscall.Errno(errorOperationAborted)) {
+		return resultErr
 	}
 	return nil
 }

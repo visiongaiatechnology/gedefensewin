@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -69,6 +70,44 @@ func parseMpCmdRunThreat(output string) string {
 		}
 	}
 	return ""
+}
+
+// classifyMpCmdRunOutcome maps MpCmdRun exit codes strictly to evidence.
+// Exit code 2 without an identified threat name must never be escalated to a
+// confirmed THREAT_FOUND (it previously put Titan into COMPROMISED on valid
+// Microsoft-signed installer DLLs).
+func classifyMpCmdRunOutcome(targetPath, scannerPath string, observedUTC time.Time, durationMS int64, exitCode int, outputText string, timedOut bool) DefenderScanResult {
+	result := DefenderScanResult{
+		TargetPath:   targetPath,
+		ScannerPath:  scannerPath,
+		TimestampUTC: observedUTC,
+		DurationMS:   durationMS,
+		ExitCode:     exitCode,
+	}
+	switch {
+	case timedOut:
+		result.Status = "TIMEOUT"
+		result.Detail = "MpCmdRun scan timed out"
+	case exitCode == 0:
+		result.Status = "CLEAN"
+		result.Detail = "Keine Bedrohung durch Microsoft Defender gemeldet"
+	case exitCode == 2:
+		threatName := parseMpCmdRunThreat(outputText)
+		if threatName == "" {
+			result.Status = "INCONCLUSIVE"
+			result.ThreatFound = false
+			result.Detail = "MpCmdRun exited with code 2 without identifying a threat"
+		} else {
+			result.Status = "THREAT_FOUND"
+			result.ThreatFound = true
+			result.ThreatName = threatName
+			result.Detail = "Bedrohung erkannt: " + threatName
+		}
+	default:
+		result.Status = "ERROR"
+		result.Detail = "MpCmdRun exited with non-zero status"
+	}
+	return result
 }
 
 // ScanFileWithDefender executes a bounded, read-only custom scan through the
@@ -330,7 +369,10 @@ func (e *Engine) applyDefenderSymbiosis(event defenderEvent, severity Severity, 
 		return
 	}
 
-	matchedProc, hasProc := e.findUniqueRecentProcessByPath(processPath)
+	matchedProc, hasProc := e.findRecentProcessByFieldPID(event.Fields)
+	if !hasProc {
+		matchedProc, hasProc = e.findUniqueRecentProcessByPath(processPath)
+	}
 	if hasProc {
 		e.mu.Lock()
 		recordBoundedPIDHit(&e.defenderHits, matchedProc.PID, timestamp)
@@ -375,15 +417,56 @@ func (e *Engine) applyDefenderSymbiosis(event defenderEvent, severity Severity, 
 				_, _ = e.FreezeProcessTree(target, sourceTag)
 			}()
 		}
-	} else if (event.EventID == 1118 || event.EventID == 1119) && targetPath != "" && e.defenderOracle != nil {
-		// When remediation failed on an artifact without an active correlated
-		// process, re-verify the artifact with the targeted Defender oracle.
-		go func(path string) {
-			ctx, cancel := context.WithTimeout(context.Background(), defenderOracleTimeout)
-			defer cancel()
-			_, _ = e.ScanFileWithDefender(ctx, path)
-		}(targetPath)
+	} else {
+		if event.EventID == 1116 {
+			story := AttackStory{
+				ID:         fmt.Sprintf("def-%d-%d", event.EventID, event.RecordID),
+				StartedUTC: timestamp,
+				UpdatedUTC: timestamp,
+				Image:      firstNonEmptyString(filepath.Base(processPath), "defender-amsi"),
+				Severity:   severity,
+				Signals:    []string{"defender.event.1116", "defender.symbiosis"},
+				Response:   "DEFENDER_DETECTION_OBSERVED",
+			}
+			if threatName != "" {
+				story.ThreatSources = []string{threatName}
+			}
+			e.mu.Lock()
+			e.attackStories = append(e.attackStories, story)
+			if len(e.attackStories) > maximumAttackStories {
+				e.attackStories = append([]AttackStory(nil), e.attackStories[len(e.attackStories)-maximumAttackStories:]...)
+			}
+			e.mu.Unlock()
+		}
+		if (event.EventID == 1118 || event.EventID == 1119) && targetPath != "" && e.defenderOracle != nil {
+			// When remediation failed on an artifact without an active correlated
+			// process, re-verify the artifact with the targeted Defender oracle.
+			go func(path string) {
+				ctx, cancel := context.WithTimeout(context.Background(), defenderOracleTimeout)
+				defer cancel()
+				_, _ = e.ScanFileWithDefender(ctx, path)
+			}(targetPath)
+		}
 	}
+}
+
+func (e *Engine) findRecentProcessByFieldPID(fields map[string]string) (ProcessEvent, bool) {
+	raw := firstNonEmptyDefenderField(fields, "process id", "pid", "processid")
+	if raw == "" {
+		return ProcessEvent{}, false
+	}
+	parsed, err := strconv.ParseUint(strings.TrimPrefix(strings.TrimPrefix(raw, "0x"), "0X"), 10, 32)
+	if err != nil || parsed <= 4 {
+		return ProcessEvent{}, false
+	}
+	now := time.Now().UTC()
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	item, ok := e.recentProcesses[uint32(parsed)]
+	if !ok || now.After(item.expires) {
+		return ProcessEvent{}, false
+	}
+	return item.event, true
 }
 
 func firstNonEmptyString(values ...string) string {

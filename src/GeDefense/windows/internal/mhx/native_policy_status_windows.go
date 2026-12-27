@@ -101,6 +101,7 @@ func (e *Engine) readNativeBaseline(ctx context.Context) (mhxBaselineDocument, e
 	if len(raw) == 0 || len(raw) > mhxPolicyStateMaxBytes || strings.IndexByte(string(raw), 0) >= 0 {
 		return document, errors.New("MHX baseline content rejected")
 	}
+	raw = bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF})
 	if unmarshalErr := json.Unmarshal(raw, &document); unmarshalErr != nil {
 		return document, errors.New("MHX baseline decoding failed")
 	}
@@ -448,6 +449,7 @@ func (e *Engine) nativeAppControlStatus(ctx context.Context) (AppControlResult, 
 		e.quarantineAppControlState(path)
 		return result, nil
 	}
+	raw = bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF})
 	var document struct {
 		PolicyID            *string `json:"policyId"`
 		Enforced            *bool   `json:"enforced"`

@@ -80,12 +80,38 @@ export async function exchangeBrowserSession({attempts=8,delayMs=300}={}){
     });
     const payload=await response.json().catch(()=>({error:'Bootstrap-Sitzung wurde abgelehnt'}));
     if(response.ok)return payload;
-    lastError=new APIError(String(payload.error||'Bootstrap-Sitzung wurde abgelehnt'),String(payload.errorId||''),response.status);
+    const err=new APIError(String(payload.error||'Bootstrap-Sitzung wurde abgelehnt'),String(payload.errorId||''),response.status);
+    if(payload.passwordRequired)err.passwordRequired=true;
+    lastError=err;
     // Only the short registration race is retried; a definitive rejection ends the loop.
     if(response.status!==401&&response.status!==409)break;
     await new Promise(resolve=>globalThis.setTimeout(resolve,delayMs));
   }
   throw lastError;
+}
+
+export async function getPasswordStatus(){
+  const response=await fetch('/api/v1/session/password/status',{method:'GET',headers:{Accept:'application/json'},credentials:'same-origin',cache:'no-store'});
+  const payload=await response.json().catch(()=>({configured:false,requireOnOpen:false,lockedOutSeconds:0,minLength:10}));
+  if(!response.ok)throw new APIError(String(payload.error||`HTTP ${response.status}`),String(payload.errorId||''),response.status);
+  return payload;
+}
+
+export async function loginWithPassword(password){
+  const response=await fetch('/api/v1/session/password/login',{
+    method:'POST',
+    headers:{'Content-Type':'application/json','X-VGT-Request-ID':requestID()},
+    body:JSON.stringify({password:String(password||'')}),
+    credentials:'same-origin',
+    cache:'no-store',
+  });
+  const payload=await response.json().catch(()=>({error:'Anmeldung fehlgeschlagen'}));
+  if(!response.ok)throw new APIError(String(payload.error||`HTTP ${response.status}`),String(payload.errorId||''),response.status);
+  return payload;
+}
+
+export async function configureOperatorPassword(body){
+  return api('/api/v1/session/password/config',{method:'POST',json:body});
 }
 
 /** Revoke this browser session server-side and expire the cookie. */

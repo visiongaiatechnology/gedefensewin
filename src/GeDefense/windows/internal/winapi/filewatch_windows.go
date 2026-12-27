@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -42,15 +43,27 @@ type DirectoryChange struct {
 var ErrDirectoryOverflow = errors.New("directory change buffer overflow")
 
 type DirectoryWatcher struct {
-	root       string
-	handle     syscall.Handle
-	event      Handle
-	overlapped syscall.Overlapped
-	buffer     []byte
-	closed     bool
+	root         string
+	handle       syscall.Handle
+	event        Handle
+	overlapped   syscall.Overlapped
+	buffer       []byte
+	watchSubtree bool
+	closed       bool
 }
 
 func OpenDirectoryWatcher(root string) (*DirectoryWatcher, error) {
+	return openDirectoryWatcher(root, true)
+}
+
+// OpenDirectoryWatcherShallow watches only direct children of root without
+// descending into subdirectories, avoiding kernel buffer churn from high-volume
+// sibling subtrees (such as ProgramData\Microsoft or ProgramData\VGT).
+func OpenDirectoryWatcherShallow(root string) (*DirectoryWatcher, error) {
+	return openDirectoryWatcher(root, false)
+}
+
+func openDirectoryWatcher(root string, watchSubtree bool) (*DirectoryWatcher, error) {
 	if root == "" || !filepath.IsAbs(root) {
 		return nil, errors.New("directory watcher requires an absolute path")
 	}
@@ -79,7 +92,7 @@ func OpenDirectoryWatcher(root string) (*DirectoryWatcher, error) {
 		}
 		return nil, errors.New("directory watcher event creation failed")
 	}
-	watcher := &DirectoryWatcher{root: cleaned, handle: handle, event: event, buffer: make([]byte, directoryBufferBytes)}
+	watcher := &DirectoryWatcher{root: cleaned, handle: handle, event: event, buffer: make([]byte, directoryBufferBytes), watchSubtree: watchSubtree}
 	watcher.overlapped.HEvent = syscall.Handle(event)
 	return watcher, nil
 }
@@ -93,8 +106,10 @@ func (w *DirectoryWatcher) Read(ctx context.Context) ([]DirectoryChange, error) 
 	}
 	var returned uint32
 	filter := uint32(fileNotifyChangeFileName | fileNotifyChangeDirName | fileNotifyChangeSize | fileNotifyChangeLastWrite | fileNotifyChangeCreation | fileNotifyChangeSecurity)
-	err := syscall.ReadDirectoryChanges(w.handle, &w.buffer[0], uint32(len(w.buffer)), true, filter, &returned, &w.overlapped, 0)
+	err := syscall.ReadDirectoryChanges(w.handle, &w.buffer[0], uint32(len(w.buffer)), w.watchSubtree, filter, &returned, &w.overlapped, 0)
 	if err != nil && !errors.Is(err, syscall.ERROR_IO_PENDING) {
+		runtime.KeepAlive(w.buffer)
+		runtime.KeepAlive(&w.overlapped)
 		return nil, err
 	}
 	// With an overlapped handle, the syscall wrapper reports success for
@@ -102,9 +117,13 @@ func (w *DirectoryWatcher) Read(ctx context.Context) ([]DirectoryChange, error) 
 	// authoritative; only a completed zero-byte result means buffer overflow.
 	if err != nil || returned == 0 {
 		if waitErr := w.wait(ctx); waitErr != nil {
+			runtime.KeepAlive(w.buffer)
+			runtime.KeepAlive(&w.overlapped)
 			return nil, waitErr
 		}
-		returned, err = getOverlappedResult(w.handle, &w.overlapped)
+		returned, err = getOverlappedResult(w.handle, &w.overlapped, false)
+		runtime.KeepAlive(w.buffer)
+		runtime.KeepAlive(&w.overlapped)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -112,6 +131,8 @@ func (w *DirectoryWatcher) Read(ctx context.Context) ([]DirectoryChange, error) 
 			return nil, err
 		}
 	}
+	runtime.KeepAlive(w.buffer)
+	runtime.KeepAlive(&w.overlapped)
 	if returned == 0 {
 		return nil, ErrDirectoryOverflow
 	}
@@ -126,12 +147,14 @@ func (w *DirectoryWatcher) wait(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			_ = syscall.CancelIoEx(w.handle, &w.overlapped)
-			_, _ = getOverlappedResult(w.handle, &w.overlapped)
+			_, _ = getOverlappedResult(w.handle, &w.overlapped, true)
 			return ctx.Err()
 		default:
 		}
 		result, err := syscall.WaitForSingleObject(syscall.Handle(w.event), 250)
 		if err != nil {
+			_ = syscall.CancelIoEx(w.handle, &w.overlapped)
+			_, _ = getOverlappedResult(w.handle, &w.overlapped, true)
 			return err
 		}
 		switch result {
@@ -140,6 +163,8 @@ func (w *DirectoryWatcher) wait(ctx context.Context) error {
 		case syscall.WAIT_TIMEOUT:
 			continue
 		default:
+			_ = syscall.CancelIoEx(w.handle, &w.overlapped)
+			_, _ = getOverlappedResult(w.handle, &w.overlapped, true)
 			return fmt.Errorf("directory watcher wait returned %d", result)
 		}
 	}
@@ -202,9 +227,13 @@ var (
 	procGetOverlappedResult = kernel32.NewProc("GetOverlappedResult")
 )
 
-func getOverlappedResult(handle syscall.Handle, overlapped *syscall.Overlapped) (uint32, error) {
+func getOverlappedResult(handle syscall.Handle, overlapped *syscall.Overlapped, wait bool) (uint32, error) {
+	waitFlag := uintptr(0)
+	if wait {
+		waitFlag = 1
+	}
 	var transferred uint32
-	result, _, callErr := procGetOverlappedResult.Call(uintptr(handle), uintptr(unsafe.Pointer(overlapped)), uintptr(unsafe.Pointer(&transferred)), 0)
+	result, _, callErr := procGetOverlappedResult.Call(uintptr(handle), uintptr(unsafe.Pointer(overlapped)), uintptr(unsafe.Pointer(&transferred)), waitFlag)
 	if result == 0 {
 		if err := errnoResult(callErr); err != nil {
 			return 0, err

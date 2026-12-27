@@ -2,9 +2,9 @@
 package threatintel
 
 import (
-	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"github.com/visiongaiatechnology/gedefense/windows/internal/pqc"
 	"os"
 	"path/filepath"
 	"sort"
@@ -16,14 +16,14 @@ import (
 
 // writeAuthorityKeyringKeys provisions a trust anchor with an arbitrary key ring
 // (the production helper only supports a single key).
-func writeAuthorityKeyringKeys(t *testing.T, root string, keys map[string]ed25519.PublicKey) {
+func writeAuthorityKeyringKeys(t *testing.T, root string, keys map[string]*pqc.PublicKey) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Join(root, "keys"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	keyring := feedAuthorityKeyring{SchemaVersion: feedAuthorityKeyringSchema, Keys: make([]feedAuthorityKey, 0, len(keys))}
 	for keyID, publicKey := range keys {
-		keyring.Keys = append(keyring.Keys, feedAuthorityKey{KeyID: keyID, PublicKeyBase64: base64.RawStdEncoding.EncodeToString(publicKey)})
+		keyring.Keys = append(keyring.Keys, feedAuthorityKey{KeyID: keyID, PublicKeyBase64: base64.RawStdEncoding.EncodeToString(publicKey.Encode())})
 	}
 	raw, err := json.Marshal(keyring)
 	if err != nil {
@@ -117,7 +117,7 @@ func TestFeedAuthorityMultiKeyRingAcceptsAuthorizedSignerOnly(t *testing.T) {
 	publicPrimary, _ := testAuthorityKeypair(t, "primary")
 	publicSecondary, privateSecondary := testAuthorityKeypair(t, "secondary")
 	_, privateUnknown := testAuthorityKeypair(t, "unknown")
-	writeAuthorityKeyringKeys(t, root, map[string]ed25519.PublicKey{"primary": publicPrimary, "secondary": publicSecondary})
+	writeAuthorityKeyringKeys(t, root, map[string]*pqc.PublicKey{"primary": publicPrimary, "secondary": publicSecondary})
 	source, ok := sourceByKey("feodo")
 	if !ok {
 		t.Fatal("feodo source is missing from the catalog")

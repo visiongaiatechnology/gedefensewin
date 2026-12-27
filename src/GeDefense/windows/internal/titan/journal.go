@@ -4,7 +4,6 @@ package titan
 import (
 	"bufio"
 	"bytes"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -20,10 +19,12 @@ import (
 
 	"github.com/visiongaiatechnology/gedefense/windows/internal/evidence"
 	"github.com/visiongaiatechnology/gedefense/windows/internal/evidence/secretfs"
+	"github.com/visiongaiatechnology/gedefense/windows/internal/pqc"
 )
 
 const (
-	journalRingLimit       = 4096
+	journalRingLimit       = 1024
+	maxInMemoryCheckpoints = 64
 	maxJournalLine         = 1 << 20
 	checkpointInterval     = 64
 	checkpointPathName     = "checkpoints.jsonl"
@@ -40,9 +41,10 @@ const (
 // hard stop, so evidence recording does not simply end when the file grows.
 var journalRotateBytes int64 = 256 << 20
 
-// checkpointStoreRotateBytes bounds the checkpoint append log. Old checkpoints
-// stay available in a rotated forensic copy.
-var checkpointStoreRotateBytes int64 = 8 << 20
+// checkpointStoreRotateBytes bounds the checkpoint append log. Sized for
+// FIPS 204 ML-DSA-87 signed checkpoints (~9.5 KiB hex signature each). Old
+// checkpoints stay available in a rotated forensic copy.
+var checkpointStoreRotateBytes int64 = 32 << 20
 
 // journalClockTolerance is how far the wall clock may move backwards before the
 // journal marks an event as recorded under a rolled-back clock.
@@ -66,8 +68,8 @@ type Journal struct {
 	lastHash     string
 	ring         []Event
 	checkpoints  []Checkpoint
-	privateKey   ed25519.PrivateKey
-	publicKey    ed25519.PublicKey
+	privateKey   *pqc.PrivateKey
+	publicKey    *pqc.PublicKey
 	publicSHA256 string
 	lastCheck    CheckpointStatus
 	journalError string
@@ -148,21 +150,25 @@ func OpenJournal(root string, ledger *evidence.Ledger) (*Journal, error) {
 // subdirectory that carries a SYSTEM/Administrators-only DACL (DP-FIND-001).
 // Existing installations that keep the legacy root-level signing.key are
 // migrated once, then the legacy file is removed.
-func loadOrCreateSigningKey(path string) (ed25519.PrivateKey, ed25519.PublicKey, string, error) {
+func loadOrCreateSigningKey(path string) (*pqc.PrivateKey, *pqc.PublicKey, string, error) {
 	legacy := filepath.Join(filepath.Dir(filepath.Dir(path)), signingKeyName)
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 		if raw, legacyErr := os.ReadFile(legacy); legacyErr == nil {
 			privateKey, publicKey, fingerprint, parseErr := parseSigningKey(raw)
 			if parseErr == nil {
-				encoded := []byte(base64.RawStdEncoding.EncodeToString(privateKey.Seed()))
-				if writeErr := secretfs.CreateSecretFile(path, encoded); writeErr == nil {
-					_ = os.Remove(legacy)
-					return privateKey, publicKey, fingerprint, nil
+				seed, encErr := privateKey.Encode()
+				if encErr == nil {
+					encoded := []byte(base64.RawStdEncoding.EncodeToString(seed))
+					clear(seed)
+					if writeErr := secretfs.CreateSecretFile(path, encoded); writeErr == nil {
+						_ = os.Remove(legacy)
+						return privateKey, publicKey, fingerprint, nil
+					}
 				}
 			}
 		}
 	}
-	privateKey, publicKey, fingerprint, err := secretfs.LoadOrCreateEd25519Seed(path)
+	privateKey, publicKey, fingerprint, err := secretfs.LoadOrCreateMLDSA87(path)
 	if err != nil {
 		return nil, nil, "", err
 	}
@@ -178,14 +184,22 @@ func loadOrCreateSigningKey(path string) (ed25519.PrivateKey, ed25519.PublicKey,
 	return privateKey, publicKey, fingerprint, nil
 }
 
-func parseSigningKey(raw []byte) (ed25519.PrivateKey, ed25519.PublicKey, string, error) {
+func parseSigningKey(raw []byte) (*pqc.PrivateKey, *pqc.PublicKey, string, error) {
 	seed, err := base64.RawStdEncoding.DecodeString(strings.TrimSpace(string(raw)))
-	if err != nil || len(seed) != ed25519.SeedSize {
+	if err != nil || len(seed) != pqc.MLDSA87SeedSize {
 		return nil, nil, "", errors.New("titan signing key is invalid")
 	}
-	privateKey := ed25519.NewKeyFromSeed(seed)
-	publicKey := privateKey.Public().(ed25519.PublicKey)
-	fingerprint := sha256.Sum256(publicKey)
+	defer clear(seed)
+	privateKey, err := pqc.DecodePrivateKey(seed)
+	if err != nil {
+		return nil, nil, "", errors.New("titan signing key is invalid")
+	}
+	publicKey, err := privateKey.PublicKey()
+	if err != nil {
+		privateKey.Zeroize()
+		return nil, nil, "", errors.New("titan signing key is invalid")
+	}
+	fingerprint := sha256.Sum256(publicKey.Encode())
 	return privateKey, publicKey, hex.EncodeToString(fingerprint[:]), nil
 }
 
@@ -378,8 +392,8 @@ func (j *Journal) loadCheckpoints() error {
 	if err := scanner.Err(); err != nil {
 		return j.quarantineCheckpointStore("checkpoint store read rejected")
 	}
-	if len(checkpoints) > journalRingLimit {
-		checkpoints = checkpoints[len(checkpoints)-journalRingLimit:]
+	if len(checkpoints) > maxInMemoryCheckpoints {
+		checkpoints = append([]Checkpoint(nil), checkpoints[len(checkpoints)-maxInMemoryCheckpoints:]...)
 	}
 	j.checkpoints = checkpoints
 	if len(checkpoints) > 0 {
@@ -411,11 +425,11 @@ func (j *Journal) verifyCheckpoint(checkpoint Checkpoint) error {
 		return errors.New("titan checkpoint metadata invalid")
 	}
 	signature, err := hex.DecodeString(checkpoint.Signature)
-	if err != nil || len(signature) != ed25519.SignatureSize {
+	if err != nil || len(signature) != pqc.MLDSA87SignatureSize {
 		return errors.New("titan checkpoint signature encoding invalid")
 	}
 	message := checkpointMessage(checkpoint)
-	if !ed25519.Verify(j.publicKey, message, signature) {
+	if pqc.Verify(j.publicKey, "VGT-TITAN-CHECKPOINT-V1\n", message, signature) != nil {
 		return errors.New("titan checkpoint signature invalid")
 	}
 	return nil
@@ -561,7 +575,11 @@ func (j *Journal) checkpointLocked(now time.Time) (Checkpoint, error) {
 	}
 	checkpoint := Checkpoint{Sequence: j.sequence, LastHash: j.lastHash, CreatedUTC: now, BootID: j.bootID,
 		PublicKeySHA256: j.publicSHA256}
-	checkpoint.Signature = hex.EncodeToString(ed25519.Sign(j.privateKey, checkpointMessage(checkpoint)))
+	sig, err := pqc.Sign(j.privateKey, "VGT-TITAN-CHECKPOINT-V1\n", checkpointMessage(checkpoint))
+	if err != nil {
+		return Checkpoint{}, err
+	}
+	checkpoint.Signature = hex.EncodeToString(sig)
 	line, err := json.Marshal(checkpoint)
 	if err != nil {
 		return Checkpoint{}, err

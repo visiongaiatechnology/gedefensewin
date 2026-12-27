@@ -339,6 +339,25 @@ function Register-VgtAmsiProvider {
     if ($signature.Status -ne 'Valid' -or -not $signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -ne $Certificate.Thumbprint) {
         throw [Security.SecurityException]::new('AMSI provider DLL signature validation failed.')
     }
+    # Allow All Application Packages (S-1-15-2-1) read/execute only so
+    # AppContainer AMSI hosts (Edge/WebView/Office sandbox) can load the DLL;
+    # write/modify/full/ownership stays restricted to SYSTEM and Administrators
+    # (matching internal/amsi/pipe pipeSDDL and amsi_integrity_sddl.go).
+    $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
+    if (-not (Test-Path -LiteralPath $icacls -PathType Leaf)) {
+        throw [IO.FileNotFoundException]::new('Windows icacls.exe is unavailable.')
+    }
+    $prevEA = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $aclOut = (& $icacls $dllPath '/grant' '*S-1-15-2-1:(RX)' 2>&1 | ForEach-Object { $_.ToString() } | Out-String).Trim()
+        $aclExit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevEA
+    }
+    if ($aclExit -ne 0) {
+        throw [Security.SecurityException]::new(('AMSI provider DLL AppPackages RX ACL failed: {0}' -f $aclOut))
+    }
     $providerKey = Join-Path $amsiProviderKeyRoot $amsiProviderClsid
     $clsidKey = Join-Path $amsiClassesKeyRoot $amsiProviderClsid
     $inprocServerKey = Join-Path $clsidKey 'InprocServer32'
@@ -385,7 +404,7 @@ $resolvedPayload = Initialize-VgtProtectedPayloadStage -SourcePayload $resolvedS
 $versionPath = Join-Path $resolvedPayload 'VERSION'
 if (-not (Test-Path -LiteralPath $versionPath -PathType Leaf)) { throw [IO.FileNotFoundException]::new('GeDefense release version metadata is missing.') }
 $releaseVersion = (Get-Content -LiteralPath $versionPath -Raw -Encoding UTF8).Trim()
-if ($releaseVersion -notmatch '^[56]\.[0-9]+\.[0-9]+(-beta\.[1-9][0-9]*)?$') { throw [IO.InvalidDataException]::new('GeDefense release version metadata is invalid.') }
+if ($releaseVersion -notmatch '^[567]\.[0-9]+\.[0-9]+(-beta\.[1-9][0-9]*)?$') { throw [IO.InvalidDataException]::new('GeDefense release version metadata is invalid.') }
 
 # Downgrade guard (SC-FIND-003 local hardening): never silently replace a newer
 # installation with an older one. The externally anchored, manipulation-proof
@@ -578,7 +597,40 @@ New-VgtSafeDirectory -Path $brandingRoot -AllowedRoot $programDataRoot | Out-Nul
 # RX) without granting standard users write access.
 Set-VgtInstallAcl -Target $brandingRoot -Phase 'BrandingACL' -AllowsUsersRead
 Write-VgtInstallPhase -Phase 'ACL' -State 'OK' -Detail 'Program, VGT, data, SecurityCenter, cache and branding roots secured'
-Copy-Item -LiteralPath (Join-Path $resolvedPayload 'bin') -Destination $installRoot -Recurse -Force
+$sourceBinDir = Join-Path $resolvedPayload 'bin'
+$destBinDir = Join-Path $installRoot 'bin'
+New-VgtSafeDirectory -Path $destBinDir -AllowedRoot $programFilesRoot | Out-Null
+# Clean up unlocked rotated AMSI DLL backups left by previous in-place upgrades.
+foreach ($staleAmsi in @(Get-ChildItem -LiteralPath $destBinDir -File -Filter ($amsiProviderDllName + '.old.*') -ErrorAction SilentlyContinue)) {
+    try { Remove-Item -LiteralPath $staleAmsi.FullName -Force -ErrorAction Stop } catch {}
+}
+foreach ($binFile in @(Get-ChildItem -LiteralPath $sourceBinDir -File -Force)) {
+    $destBinFile = Join-Path $destBinDir $binFile.Name
+    if (Test-Path -LiteralPath $destBinFile) {
+        Assert-VgtNoReparseTraversal -Path $destBinFile -AllowedRoot $programFilesRoot
+    }
+    if ($binFile.Name.Equals($amsiProviderDllName, [StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $destBinFile -PathType Leaf)) {
+        $srcHash = (Get-FileHash -LiteralPath $binFile.FullName -Algorithm SHA256).Hash
+        $dstHash = (Get-FileHash -LiteralPath $destBinFile -Algorithm SHA256).Hash
+        if ($srcHash -eq $dstHash) {
+            Write-VgtInstallPhase -Phase 'AmsiProviderCopy' -State 'UNCHANGED' -Detail 'existing mapped DLL already matches payload hash'
+            continue
+        }
+        try {
+            Copy-Item -LiteralPath $binFile.FullName -Destination $destBinFile -Force -ErrorAction Stop
+        } catch [IO.IOException] {
+            # Running AMSI hosts keep the old DLL mapped in memory. Windows allows
+            # renaming a mapped DLL so the fresh signed binary can take its place
+            # without aborting the upgrade; stale .old.* files are purged next run.
+            $rotatedPath = Join-Path $destBinDir ('{0}.old.{1}-{2}' -f $amsiProviderDllName, [DateTime]::UtcNow.ToString('yyyyMMddHHmmss'), $PID)
+            Move-Item -LiteralPath $destBinFile -Destination $rotatedPath -Force -ErrorAction Stop
+            Copy-Item -LiteralPath $binFile.FullName -Destination $destBinFile -Force -ErrorAction Stop
+            Write-VgtInstallPhase -Phase 'AmsiProviderCopy' -State 'ROTATED' -Detail ('mapped DLL rotated to {0}; new hosts load updated binary immediately' -f [IO.Path]::GetFileName($rotatedPath))
+        }
+        continue
+    }
+    Copy-Item -LiteralPath $binFile.FullName -Destination $destBinFile -Force -ErrorAction Stop
+}
 Copy-Item -LiteralPath (Join-Path $resolvedPayload 'engine') -Destination $installRoot -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $resolvedPayload 'audit') -Destination $installRoot -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $resolvedPayload 'xdr') -Destination $installRoot -Recurse -Force

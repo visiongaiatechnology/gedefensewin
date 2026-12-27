@@ -99,8 +99,33 @@ func hasCredentialMaterial(r *http.Request) bool {
 	if strings.TrimSpace(r.Header.Get("Authorization")) != "" {
 		return true
 	}
+	if strings.TrimSpace(r.Header.Get("X-VGT-Agent-Lease")) != "" {
+		return true
+	}
 	_, err := r.Cookie("VGTSESSION")
 	return err == nil
+}
+
+// isAgentLeaseForbidden prevents an agent-lease token from modifying its own
+// trust boundary (granting/revoking leases, altering Guardian pairing, or
+// touching admin/session endpoints).
+func isAgentLeaseForbidden(method, path string) bool {
+	if strings.HasPrefix(path, "/api/v1/admin/") || path == "/api/v1/session/register-browser" {
+		return true
+	}
+	if strings.HasPrefix(path, "/api/v1/agent-lease/") && method != http.MethodGet && method != http.MethodHead {
+		return true
+	}
+	if strings.HasPrefix(path, "/api/v1/guardian/") && method != http.MethodGet && method != http.MethodHead {
+		return true
+	}
+	if strings.HasPrefix(path, "/api/v1/waf/") && method != http.MethodGet && method != http.MethodHead {
+		return true
+	}
+	if strings.HasPrefix(path, "/api/v1/session/password/") && method != http.MethodGet && method != http.MethodHead {
+		return true
+	}
+	return false
 }
 
 type routeAuthMode int
@@ -127,6 +152,10 @@ func (s *Server) protected(mode routeAuthMode, confirmation string, next http.Ha
 		}
 		if mode == authMaster && !auth.master {
 			s.writeError(w, http.StatusForbidden, "insufficient authorization")
+			return
+		}
+		if auth.agentLease && (mode == authWindow || isAgentLeaseForbidden(r.Method, r.URL.Path)) {
+			s.writeError(w, http.StatusForbidden, "agent lease cannot access this resource")
 			return
 		}
 		if !s.requestOriginAllowed(r, auth) {
@@ -198,6 +227,9 @@ func (s *Server) recordPolicyAttribution(auth authContext, r *http.Request, reas
 	if auth.session != nil {
 		detail += "; session=" + sessionDigest(auth.token)
 	}
+	if auth.agentLease && auth.agentLeaseID != "" {
+		detail += "; agent-lease=" + auth.agentLeaseID
+	}
 	if reason != "" {
 		digest := sha256.Sum256([]byte(strings.TrimSpace(reason)))
 		detail += "; reason-sha256=" + hex.EncodeToString(digest[:])
@@ -252,6 +284,9 @@ func rateClassForRoute(mode routeAuthMode, method, path string) rateClass {
 func (s *Server) rateIdentity(auth authContext, r *http.Request) string {
 	if auth.master {
 		return "master"
+	}
+	if auth.agentLease {
+		return "agent-lease:" + auth.agentLeaseID + ":" + remoteHostOf(r)
 	}
 	if auth.session == nil {
 		return "anonymous:" + remoteHostOf(r)

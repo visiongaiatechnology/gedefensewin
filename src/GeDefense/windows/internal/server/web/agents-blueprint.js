@@ -1,17 +1,17 @@
 // STATUS: DIAMANT VGT SUPREME
 'use strict';
 /**
- * GeDefense Windows 6.3.0 — Offline AGENTS.md & Starter-Prompt Generator.
+ * GeDefense Windows 7.0.0 — Offline AGENTS.md & Starter-Prompt Generator.
  *
  * Security invariant (vgt-security-master / user constraint):
- *   - NEVER exposes, contacts, or simulates any central/remote AI API.
+ *   - NEVER exposes, contacts, or simulates any central/remote AI API or MCP server.
  *   - NEVER embeds tokens, secrets, or unvalidated operator text as executable code.
- *   - All host adaptation is performed locally by the user's own AI coding agent
- *     (Codex, Antigravity, Claude Code, etc.) via read-only Windows discovery
- *     followed by authenticated local control-plane API calls (127.0.0.1:17831).
+ *   - Optional local agent control uses an operator-approved, ML-DSA-87-signed,
+ *     max-12h loopback lease (.vgt-agent.json) via extensions/antigravity or
+ *     extensions/deepseek. Without an active lease, access is denied fail-closed.
  */
 
-export const AGENT_DEFAULT_VERSION = '6.3.0';
+export const AGENT_DEFAULT_VERSION = '7.0.0';
 const MAX_CUSTOM_LINES = 32;
 const MAX_LINE_LEN = 260;
 
@@ -47,6 +47,7 @@ export function buildAgentStarterPrompt(options = {}) {
   return [
     `Lies AGENTS.md im Detail (GeDefense Windows ${version}, Zielprofil: ${profile} / ${profileTitle}).`,
     `Analysiere dieses Windows-System ZUERST strikt read-only (Windows-Edition, Defender/ASR/CFA, installierte Programme, Entwickler-Toolchains wie Go/Node/Python/Rust/Visual Studio/Docker, laufende Dienste, offene Ports, WDAC/App Control sowie den lokalen Control-Plane-Status unter ${localControlOrigin()}).`,
+    'Falls vorhanden, nutze die aus dem Setup-Assistenten exportierte 12h-Agent-Lease-Datei (.vgt-agent.json, Header X-VGT-Agent-Lease, kein MCP). Bei Ablauf, 401 oder 403 sofort stoppen.',
     'Bewerte jedes Modul (Hardening-Profil, Defender Symbiosis, CFA-Freigaben, App Control Allowlist/Deny, Titan Development Roots & Owner-Prozessketten, Sentinel Signer/SHA-256 Whitelist, StyX Egress) anhand der real genutzten Software und Toolchains.',
     'Schlage deinen konkreten Konfigurationsplan zur Bestätigung vor, wende nach Freigabe die Mutationen mit X-VGT-Request-ID, Begründung und Confirmation-Phrase lokal an und verifiziere abschließend live gegen /api/v1/status, /api/v1/mhx/symbiosis und /api/v1/protection/readiness.',
   ].join(' ');
@@ -99,11 +100,12 @@ ${devRootsSection}
 ### Vorgemerkte Owner-Prozessketten (\`titan/owner-process-images\`)
 ${ownerProcSection}
 
-### Authentifizierungs- & Secret-Hygiene (VERBINDLICH)
-1. **Kein Secret-Dump:** Gib den Inhalt von \`%ProgramData%\\VGT\\GeDefense\\dashboard.token\` niemals im Chat aus, speichere ihn in keinen Repository-Dateien, Skripten oder Logs.
-2. **Scoped Session bevorzugen:** Nutze im laufenden PowerShell-Prozess ein kurzes Operator-Token (z. B. über \`\$env:VGT_SESSION_TOKEN\` in Memory, nur für die aktuelle Sitzung) und lösche die Variable am Ende wieder (\`Remove-Item Env:VGT_SESSION_TOKEN\`).
-3. **Mutationspflichten der Control Plane:** Jede schreibende Anfrage (\`POST\`) benötigt:
-   - \`Authorization: Bearer <token>\`
+### Authentifizierungs-, 12h-Lease- & Secret-Hygiene (VERBINDLICH)
+1. **Kein MCP & kein Dauerzugriff:** GeDefense betreibt **keinen** MCP-Server. Für **Antigravity** (\`extensions/antigravity/\`) und **DeepSeek** (\`extensions/deepseek/\`) kann im Setup-Assistenten eine **12h-Agent-Lease-Datei** (\`.vgt-agent.json\`, **FIPS 204 \`ML-DSA-87\`-signiert**, max. \`43200s\`) erstellt werden. Ohne gültiges Lease ist jeder Zugriff gesperrt (\`401\`).
+2. **Kein Secret-Dump:** Gib weder \`%ProgramData%\\VGT\\GeDefense\\dashboard.token\` noch das \`token\`-Feld einer \`.vgt-agent.json\` jemals im Chat aus und speichere sie in keinen Repository-Dateien, Skripten oder Logs.
+3. **Scoped Access bevorzugen:** Nutze bevorzugt \`X-VGT-Agent-Lease: <vgtal1...>\` (Scope \`read\`, \`read+operate\` oder \`read+policy\`; \`window\`, Admin- und Guardian-Steuerung sind serverseitig immer gesperrt) oder eine temporäre Operator-Session (\`\$env:VGT_SESSION_TOKEN\`).
+4. **Mutationspflichten der Control Plane:** Jede schreibende Anfrage (\`POST\`) benötigt:
+   - \`X-VGT-Agent-Lease: <token>\` oder \`Authorization: Bearer <token>\`
    - \`X-VGT-Request-ID: <UUIDv4>\` (frisch pro Request, Replay-Schutz)
    - aussagekräftiges \`reason\`-Feld (mindestens 8 Zeichen)
    - exakte \`confirmation\`-Phrase (siehe Phase 3), wo serverseitig gefordert.
@@ -143,7 +145,7 @@ Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
 
 ---
 
-## Phase 2 · Live-Zustand der lokalen GeDefense-6.3.0-Control-Plane (Read-Only)
+## Phase 2 · Live-Zustand der lokalen GeDefense-${version}-Control-Plane (Read-Only)
 
 Lies vor jeder Änderung den tatsächlichen Zustand aller Engine-Schichten aus \`${localControlOrigin()}\`:
 

@@ -4,9 +4,8 @@ package witness
 
 import (
 	"bytes"
-	"crypto/ed25519"
-	"crypto/rand"
 	"errors"
+	"github.com/visiongaiatechnology/gedefense/windows/internal/pqc"
 	"strings"
 	"testing"
 )
@@ -18,7 +17,7 @@ func TestReceiptRoundTrip(t *testing.T) {
 	if err := ValidateReceipt(receipt); err != nil {
 		t.Fatalf("signed receipt is invalid: %v", err)
 	}
-	if err := VerifyReceipt(receipt, provider.Ed25519PublicKey()); err != nil {
+	if err := VerifyReceipt(receipt, provider.SigningPublicKey()); err != nil {
 		t.Fatalf("verify receipt: %v", err)
 	}
 	if err := BindReceipt(receipt, checkpoint); err != nil {
@@ -38,7 +37,7 @@ func TestReceiptRejections(t *testing.T) {
 	provider, privateKey := newTestKeyProvider(t)
 	checkpoint := signedTestCheckpoint(t, provider)
 	receipt := signedTestReceipt(t, privateKey, checkpoint, 7)
-	otherPublic, otherPrivate, err := ed25519.GenerateKey(rand.Reader)
+	otherPrivate, otherPublic, err := pqc.GenerateKey()
 	if err != nil {
 		t.Fatalf("generate foreign key: %v", err)
 	}
@@ -56,7 +55,7 @@ func TestReceiptRejections(t *testing.T) {
 		if err != nil {
 			t.Fatalf("sign forged receipt: %v", err)
 		}
-		if err := VerifyReceipt(forged, provider.Ed25519PublicKey()); !errors.Is(err, ErrReceiptInvalid) {
+		if err := VerifyReceipt(forged, provider.SigningPublicKey()); !errors.Is(err, ErrReceiptInvalid) {
 			t.Fatalf("error is %v", err)
 		}
 	})
